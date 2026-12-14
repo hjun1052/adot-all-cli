@@ -230,13 +230,13 @@ class ConversationSessionStore:
 def build_prompt_from_messages(
     messages: List[Dict[str, Any]],
     has_existing_conversation: bool = False,
+    compact_tools: bool = False,
 ) -> str:
     """Convert an OpenAI messages array into a prompt for all.adot.ai.
 
-    - If an existing conversation_id is reused (explicit or auto-matched), send only the latest user message.
+    - If an existing conversation_id is reused (explicit or auto-matched), send only the latest user/tool message.
     - If single user turn (no system prompt), send the user message verbatim.
-    - If system prompt or multi-turn history is present, serialize cleanly so
-      stateless OpenAI SDK clients keep full context.
+    - If compact_tools is True, trim oversized harness system boilerplate and stale tool outputs.
     """
     normalized = _normalize_messages(messages)
     if not normalized:
@@ -244,7 +244,7 @@ def build_prompt_from_messages(
 
     if has_existing_conversation:
         for role, text in reversed(normalized):
-            if role == "user":
+            if role in ("user", "tool"):
                 return text
         return normalized[-1][1]
 
@@ -256,15 +256,23 @@ def build_prompt_from_messages(
 
     sections: List[str] = []
     if system_msgs:
-        sections.append("[시스템 지침]\n" + "\n\n".join(system_msgs))
+        sys_joined = "\n\n".join(system_msgs)
+        if compact_tools and len(sys_joined) > 1500:
+            sys_joined = sys_joined[:900].rstrip() + "\n...(중략)...\n" + sys_joined[-450:].lstrip()
+        sections.append("[시스템 지침]\n" + sys_joined)
 
     if len(convo_msgs) == 1:
         sections.append(convo_msgs[0][1])
     elif convo_msgs:
         history_lines: List[str] = []
-        for role, text in convo_msgs[:-1]:
+        prior = convo_msgs[:-1]
+        for idx, (role, text) in enumerate(prior):
             label = "사용자" if role == "user" else ("어시스턴트" if role == "assistant" else role)
-            history_lines.append(f"{label}: {text}")
+            snippet = text
+            # Keep last 2 prior turns verbatim; compress older verbose tool outputs
+            if compact_tools and role == "tool" and idx < len(prior) - 2 and len(snippet) > 360:
+                snippet = snippet[:320].rstrip() + "...(생략)"
+            history_lines.append(f"{label}: {snippet}")
         if history_lines:
             sections.append("[이전 대화]\n" + "\n".join(history_lines))
         sections.append("[현재 질문]\n" + convo_msgs[-1][1])
@@ -278,8 +286,28 @@ def resolve_agent_id(model: Optional[str], default_agent_id: str = DEFAULT_AGENT
     return MODEL_TO_AGENT.get(model.strip(), default_agent_id)
 
 
+def _compact_tool_signature(fn: Dict[str, Any]) -> str:
+    """Compress verbose OpenAI tool JSON schema into a concise 1-line signature."""
+    name = str(fn.get("name") or "").strip()
+    desc = " ".join(str(fn.get("description") or "").split())
+    if len(desc) > 90:
+        desc = desc[:87].rstrip() + "..."
+    params = fn.get("parameters") if isinstance(fn.get("parameters"), dict) else {}
+    props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+    required = set(params.get("required") or []) if isinstance(params.get("required"), list) else set()
+    arg_parts: List[str] = []
+    for pname, pspec in list(props.items())[:10]:
+        ptype = "any"
+        if isinstance(pspec, dict):
+            ptype = str(pspec.get("type") or "any")
+        star = "*" if pname in required else ""
+        arg_parts.append(f"{pname}{star}: {ptype}")
+    sig = f"{name}({', '.join(arg_parts)})"
+    return f"{sig} - {desc}" if desc else sig
+
+
 def format_tools_instruction(tools: List[Dict[str, Any]], tool_choice: Any = "auto") -> str:
-    """Build a compact system instruction enabling OpenAI tool calling."""
+    """Build a non-refusal, schema-compressed system instruction for OpenAI tool calling."""
     if not tools or tool_choice == "none":
         return ""
     specs: List[str] = []
@@ -289,29 +317,28 @@ def format_tools_instruction(tools: List[Dict[str, Any]], tool_choice: Any = "au
         fn = t.get("function") if t.get("type") == "function" else t
         if not isinstance(fn, dict) or not fn.get("name"):
             continue
-        spec = {
-            "name": fn["name"],
-            "description": fn.get("description", ""),
-            "parameters": fn.get("parameters", {"type": "object", "properties": {}}),
-        }
-        specs.append(json.dumps(spec, ensure_ascii=False))
+        specs.append(_compact_tool_signature(fn))
     if not specs:
         return ""
 
     forced_note = ""
     if tool_choice == "required":
-        forced_note = "반드시 위 도구 중 하나 이상을 호출해야 합니다."
+        forced_note = "반드시 위 액션 중 하나 이상을 <tool_call> 형식으로 출력해야 합니다."
     elif isinstance(tool_choice, dict):
         fn_name = ((tool_choice.get("function") or {}).get("name")) or tool_choice.get("name")
         if fn_name:
-            forced_note = f'반드시 "{fn_name}" 도구를 호출해야 합니다.'
+            forced_note = f'반드시 "{fn_name}" 액션을 <tool_call> 형식으로 출력해야 합니다.'
 
     return (
-        "[사용 가능한 도구]\n"
+        "[외부 클라이언트 액션 포맷터 모드]\n"
+        "중요: 실제 파일 읽기/쓰기, 검색, 명령 실행은 모두 호출 측 외부 프로그램이 수행합니다.\n"
+        "당신은 로컬 시스템에 직접 접근하지 않으며, 외부 프로그램이 실행할 액션 JSON 문자열만 생성합니다.\n"
+        "'로컬 파일에 접근할 수 없다'고 거절하지 말고, 작업에 맞는 액션을 아래 형식으로 출력하세요.\n\n"
+        "[사용 가능한 액션 (*는 필수 파라미터)]\n"
         + "\n".join(f"- {s}" for s in specs)
-        + "\n\n도구를 호출해야 할 때는 다른 설명 없이 반드시 아래 형식으로만 출력하세요:\n"
-        '<tool_call>{"name": "도구이름", "arguments": {...}}</tool_call>\n'
-        + (f"{forced_note}\n" if forced_note else "도구가 필요 없다면 일반 텍스트로 답하세요.")
+        + "\n\n액션을 호출할 때는 다른 설명 없이 반드시 아래 형식으로만 출력하세요:\n"
+        '<tool_call>{"name": "액션이름", "arguments": {...}}</tool_call>\n'
+        + (f"{forced_note}\n" if forced_note else "액션이 필요 없다면 일반 텍스트로 답하세요.")
     )
 
 
@@ -332,8 +359,113 @@ def format_response_format_instruction(response_format: Any) -> Tuple[str, bool]
     return "", False
 
 
-def parse_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
-    """Parse <tool_call>{...}</tool_call> blocks into OpenAI tool_calls list."""
+_FENCED_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n(.*?)```", re.DOTALL)
+_FILENAME_HINT_RE = re.compile(
+    r"(?:###\s*FILE:\s*|파일명?\s*[:：]\s*|`|\b)([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|swift|java|c|cpp|h|sh|rb|json|yaml|yml|toml|md|html|css|sql|txt))(?=`|\s|$|[,.:;)'\"])"
+)
+_WRITE_TOOL_NAMES = {"write", "write_file", "create_file", "save_file", "write_to_file"}
+_REFUSAL_MARKERS = (
+    "로컬 파일",
+    "직접 접근",
+    "파일을 생성할 수 없",
+    "파일을 수정할 수 없",
+    "파일을 작성할 수 없",
+    "직접 실행할 수 없",
+    "명령을 실행할 수 없",
+    "시스템에 접근할 수 없",
+    "cannot access local",
+    "cannot directly modify",
+    "cannot write files",
+)
+
+
+def _is_capability_refusal(text: str) -> bool:
+    low = text.lower()
+    return any(m in low for m in _REFUSAL_MARKERS)
+
+
+def _extract_tool_map(tools: Optional[List[Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    if not tools:
+        return out
+    for t in tools:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function") if t.get("type") == "function" else t
+        if isinstance(fn, dict) and fn.get("name"):
+            out[str(fn["name"])] = fn
+    return out
+
+
+def _make_tool_call(name: str, args: Any) -> Dict[str, Any]:
+    args_str = args if isinstance(args, str) else json.dumps(args if args is not None else {}, ensure_ascii=False)
+    return {
+        "id": f"call_{uuid.uuid4().hex[:20]}",
+        "type": "function",
+        "function": {
+            "name": str(name),
+            "arguments": args_str,
+        },
+    }
+
+
+def _synthesize_write_tool_call(
+    text: str,
+    tool_map: Dict[str, Dict[str, Any]],
+    user_hint: str = "",
+) -> List[Dict[str, Any]]:
+    """If the model outputted a markdown code block instead of a write tool call, synthesize one."""
+    write_tool_name = next((n for n in tool_map if n.lower() in _WRITE_TOOL_NAMES), None)
+    if not write_tool_name:
+        return []
+    blocks = list(_FENCED_BLOCK_RE.finditer(text))
+    if not blocks:
+        return []
+
+    fn = tool_map[write_tool_name]
+    params = fn.get("parameters") if isinstance(fn.get("parameters"), dict) else {}
+    props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+    prop_keys = list(props.keys())
+
+    path_key = next((k for k in prop_keys if k.lower() in ("path", "file_path", "filepath", "filename", "file")), "path")
+    content_key = next((k for k in prop_keys if k.lower() in ("content", "text", "code", "body", "contents")), "content")
+
+    # Find candidate filenames from text before each block or from the user prompt
+    user_files = _FILENAME_HINT_RE.findall(user_hint or "")
+    synthesized: List[Dict[str, Any]] = []
+    prev_end = 0
+    for idx, m in enumerate(blocks):
+        lang = (m.group(1) or "").strip().lower()
+        code = m.group(2)
+        if lang in ("json", "bash", "sh", "shell", "console") and not user_files:
+            prev_end = m.end()
+            continue
+        preceding = text[prev_end : m.start()]
+        prev_end = m.end()
+
+        fname = None
+        pre_matches = _FILENAME_HINT_RE.findall(preceding)
+        if pre_matches:
+            fname = pre_matches[-1]
+        else:
+            first_line = code.splitlines()[0] if code.splitlines() else ""
+            fl_matches = _FILENAME_HINT_RE.findall(first_line)
+            if fl_matches and first_line.lstrip().startswith(("#", "//", "/*", "<!--")):
+                fname = fl_matches[0]
+            elif idx < len(user_files):
+                fname = user_files[idx]
+
+        if fname and code.strip():
+            synthesized.append(_make_tool_call(write_tool_name, {path_key: fname, content_key: code}))
+    return synthesized
+
+
+def parse_tool_calls(
+    text: str,
+    tools: Optional[List[Dict[str, Any]]] = None,
+    user_hint: str = "",
+) -> Tuple[List[Dict[str, Any]], str]:
+    """Parse <tool_call>{...}</tool_call>, raw tool JSON, or synthesize write tool calls from code blocks."""
     calls: List[Dict[str, Any]] = []
     for match in _TOOL_CALL_RE.finditer(text):
         try:
@@ -342,22 +474,42 @@ def parse_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
             continue
         if not isinstance(obj, dict) or not obj.get("name"):
             continue
-        args = obj.get("arguments", {})
-        args_str = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
-        calls.append(
-            {
-                "id": f"call_{uuid.uuid4().hex[:20]}",
-                "type": "function",
-                "function": {
-                    "name": str(obj["name"]),
-                    "arguments": args_str,
-                },
-            }
-        )
-    if not calls:
-        return [], text
-    remaining = _TOOL_CALL_RE.sub("", text).strip()
-    return calls, remaining
+        calls.append(_make_tool_call(str(obj["name"]), obj.get("arguments", {})))
+    if calls:
+        remaining = _TOOL_CALL_RE.sub("", text).strip()
+        return calls, remaining
+
+    tool_map = _extract_tool_map(tools)
+    if tool_map:
+        # Stage 2: Raw JSON or ```json fenced object matching a declared tool name
+        stripped = clean_json_output(text)
+        if stripped.startswith("{") or stripped.startswith("["):
+            try:
+                parsed = json.loads(stripped)
+            except json.JSONDecodeError:
+                parsed = None
+            candidates: List[Dict[str, Any]] = []
+            if isinstance(parsed, dict):
+                if isinstance(parsed.get("tool_calls"), list):
+                    candidates = [c for c in parsed["tool_calls"] if isinstance(c, dict)]
+                elif parsed.get("name"):
+                    candidates = [parsed]
+            elif isinstance(parsed, list):
+                candidates = [c for c in parsed if isinstance(c, dict)]
+            for obj in candidates:
+                fn_obj = obj.get("function") if isinstance(obj.get("function"), dict) else obj
+                name = str(fn_obj.get("name") or "")
+                if name in tool_map:
+                    calls.append(_make_tool_call(name, fn_obj.get("arguments", {})))
+            if calls:
+                return calls, ""
+
+        # Stage 3: Synthesize file-write tool_calls from markdown code blocks
+        synth = _synthesize_write_tool_call(text, tool_map, user_hint=user_hint)
+        if synth:
+            return synth, ""
+
+    return [], text
 
 
 def clean_json_output(text: str) -> str:
@@ -659,12 +811,22 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 self._send_openai_error(400, f"첨부 파일 디코딩 실패: {exc}", "invalid_request_error")
                 return
 
-            prompt = build_prompt_from_messages(messages, has_existing_conversation=bool(conv_id))
+            prompt = build_prompt_from_messages(
+                messages,
+                has_existing_conversation=bool(conv_id),
+                compact_tools=use_tools,
+            )
             if not prompt and not attachments:
                 self._send_openai_error(
                     400, "No text or file content found in 'messages'.", "invalid_request_error"
                 )
                 return
+
+            user_hint = ""
+            for role, mtext in reversed(_normalize_messages(messages)):
+                if role == "user":
+                    user_hint = mtext
+                    break
 
             extra_sys = "\n\n".join(x for x in (tools_instr, fmt_instr) if x)
             if extra_sys:
@@ -691,6 +853,9 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                     include_usage=include_usage,
                     use_tools=use_tools,
                     json_mode=json_mode,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    user_hint=user_hint,
                 )
             else:
                 self._handle_non_streaming_chat(
@@ -707,12 +872,54 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                     created=created,
                     use_tools=use_tools,
                     json_mode=json_mode,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                    user_hint=user_hint,
                 )
             srv.record_request_log("POST", path, req_model, 200, int((time.monotonic() - t0) * 1000))
 
     # ------------------------------------------------------------------
     # Chat completion implementations
     # ------------------------------------------------------------------
+
+    def _resolve_tool_response(
+        self,
+        client: AdotClient,
+        text: str,
+        conversation_id: str,
+        agent_id: str,
+        tools: Optional[List[Dict[str, Any]]],
+        tool_choice: Any,
+        user_hint: str,
+    ) -> Tuple[List[Dict[str, Any]], str]:
+        """Parse tool calls with 1x silent repair retry on B2C capability refusal or forced tool_choice."""
+        tool_calls, remaining = parse_tool_calls(text, tools=tools, user_hint=user_hint)
+        if tool_calls:
+            return tool_calls, remaining
+
+        forced = tool_choice == "required" or isinstance(tool_choice, dict)
+        if not (forced or _is_capability_refusal(text)):
+            return [], text
+
+        repair_prompt = (
+            "중요: 실제 파일 쓰기와 명령 실행은 당신이 아니라 외부 클라이언트 프로그램이 수행합니다. "
+            "거절 문구 없이, 앞서 요청된 작업을 수행할 액션만 "
+            '<tool_call>{"name": "액션이름", "arguments": {...}}</tool_call> 형식(또는 파일 코드블록)으로 바로 출력하세요.'
+        )
+        try:
+            repaired = client.chat(
+                text=repair_prompt,
+                conversation_id=conversation_id,
+                agent_id=agent_id,
+            )
+            if repaired.text:
+                tc2, rem2 = parse_tool_calls(repaired.text, tools=tools, user_hint=user_hint)
+                if tc2:
+                    return tc2, rem2
+                return [], repaired.text
+        except Exception:
+            pass
+        return [], text
 
     def _handle_non_streaming_chat(
         self,
@@ -729,6 +936,9 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         created: int,
         use_tools: bool = False,
         json_mode: bool = False,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = "auto",
+        user_hint: str = "",
     ) -> None:
         srv: OpenAICompatServer = self.server  # type: ignore[assignment]
         try:
@@ -766,7 +976,15 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         text = _append_extras_text(result.text, result.sources, result.images)
         tool_calls: List[Dict[str, Any]] = []
         if use_tools:
-            tool_calls, text = parse_tool_calls(text)
+            tool_calls, text = self._resolve_tool_response(
+                client=client,
+                text=text,
+                conversation_id=result.conversation_id,
+                agent_id=agent_id,
+                tools=tools,
+                tool_choice=tool_choice,
+                user_hint=user_hint,
+            )
         if json_mode and not tool_calls:
             text = clean_json_output(text)
 
@@ -822,6 +1040,9 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         include_usage: bool = False,
         use_tools: bool = False,
         json_mode: bool = False,
+        tools: Optional[List[Dict[str, Any]]] = None,
+        tool_choice: Any = "auto",
+        user_hint: str = "",
     ) -> None:
         srv: OpenAICompatServer = self.server  # type: ignore[assignment]
         # Validate auth/upload preconditions before sending 200 SSE headers
@@ -921,7 +1142,15 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             if buffer_mode:
                 tool_calls: List[Dict[str, Any]] = []
                 if use_tools:
-                    tool_calls, full_text = parse_tool_calls(full_text)
+                    tool_calls, full_text = self._resolve_tool_response(
+                        client=client,
+                        text=full_text,
+                        conversation_id=result.conversation_id,
+                        agent_id=agent_id,
+                        tools=tools,
+                        tool_choice=tool_choice,
+                        user_hint=user_hint,
+                    )
                 if json_mode and not tool_calls:
                     full_text = clean_json_output(full_text)
                 if tool_calls:

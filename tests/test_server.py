@@ -321,6 +321,112 @@ class TestOpenAICompatServer(unittest.TestCase):
         self.assertIn("event: response.completed", raw)
         self.assertEqual(calls[1], ("두 번째", "conv-resp-1"))
 
+    def test_harness_codeblock_to_write_tool_call_synthesizer(self) -> None:
+        from adot_cli.server import parse_tool_calls
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "write",
+                    "description": "Write file to disk",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content": {"type": "string"},
+                        },
+                        "required": ["path", "content"],
+                    },
+                },
+            }
+        ]
+        # Model ignored <tool_call> and outputted a normal python fenced block
+        reply = "아래 코드를 작성했습니다.\n\n```python\ndef add(a, b):\n    return a + b\n```\n"
+        tcs, rem = parse_tool_calls(reply, tools=tools, user_hint="calc.py 만들어줘")
+        self.assertEqual(len(tcs), 1)
+        self.assertEqual(tcs[0]["function"]["name"], "write")
+        args = json.loads(tcs[0]["function"]["arguments"])
+        self.assertEqual(args["path"], "calc.py")
+        self.assertIn("def add(a, b):", args["content"])
+        self.assertEqual(rem, "")
+
+    def test_harness_raw_json_tool_call_fallback(self) -> None:
+        from adot_cli.server import parse_tool_calls
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "bash",
+                    "description": "Run shell command",
+                    "parameters": {"type": "object", "properties": {"command": {"type": "string"}}},
+                },
+            }
+        ]
+        reply = '```json\n{"name": "bash", "arguments": {"command": "pytest -q"}}\n```'
+        tcs, rem = parse_tool_calls(reply, tools=tools)
+        self.assertEqual(len(tcs), 1)
+        self.assertEqual(tcs[0]["function"]["name"], "bash")
+        self.assertEqual(json.loads(tcs[0]["function"]["arguments"])["command"], "pytest -q")
+
+    def test_harness_silent_refusal_repair_retry(self) -> None:
+        attempts = {"n": 0}
+
+        def refusal_then_code(text, conversation_id=None, **kwargs):
+            attempts["n"] += 1
+            if attempts["n"] == 1:
+                return ChatResult(
+                    dialog_id="d1",
+                    conversation_id="conv-repair-1",
+                    text="죄송합니다. 저는 로컬 파일에 직접 접근할 수 없습니다.",
+                    ended="done",
+                )
+            return ChatResult(
+                dialog_id="d2",
+                conversation_id="conv-repair-1",
+                text='```python\nprint("hello")\n```',
+                ended="done",
+            )
+
+        self.fake_client.chat.side_effect = refusal_then_code
+        body = {
+            "model": "adot-all",
+            "messages": [{"role": "user", "content": "hello.py 만들어줘"}],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "write",
+                        "description": "Write file",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "path": {"type": "string"},
+                                "content": {"type": "string"},
+                            },
+                            "required": ["path", "content"],
+                        },
+                    },
+                }
+            ],
+        }
+        req = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read())
+
+        self.assertEqual(attempts["n"], 2)
+        choice = data["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        tc = choice["message"]["tool_calls"][0]
+        self.assertEqual(tc["function"]["name"], "write")
+        self.assertEqual(json.loads(tc["function"]["arguments"])["path"], "hello.py")
+
 
 class TestServiceAndCurlParser(unittest.TestCase):
     def test_extract_cookie_from_curl_variants(self) -> None:
