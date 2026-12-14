@@ -820,6 +820,104 @@ class AdotClient:
         return self._request_json("GET", "/api/note/v1/user/quota")
 
     # ------------------------------------------------------------------
+    # 장기기억 (Agentic / Episodic Memory)
+    # ------------------------------------------------------------------
+
+    def list_memories(self, agent_id: str = DEFAULT_AGENT_ID) -> List[Dict[str, Any]]:
+        self._require_authenticated("장기기억(메모리)")
+        aid = urllib.parse.quote(agent_id)
+        res = self._request_json("GET", f"/api/apollo-api/agentic-memory-api/v1/summary/agents/{aid}/user/memories")
+        if isinstance(res, dict):
+            data = res.get("data")
+            if isinstance(data, list):
+                return data
+        if isinstance(res, list):
+            return res
+        return []
+
+    def delete_memory(self, memory_id: str, agent_id: str = DEFAULT_AGENT_ID) -> Any:
+        self._require_authenticated("장기기억(메모리)")
+        aid = urllib.parse.quote(agent_id)
+        mid = urllib.parse.quote(memory_id)
+        return self._request_json("DELETE", f"/api/apollo-api/agentic-memory-api/v1/agents/{aid}/user/memories/{mid}")
+
+    def delete_memories(self, memory_ids: List[str], agent_id: str = DEFAULT_AGENT_ID) -> Any:
+        self._require_authenticated("장기기억(메모리)")
+        aid = urllib.parse.quote(agent_id)
+        return self._request_json(
+            "POST",
+            f"/api/apollo-api/agentic-memory-api/v1/agents/{aid}/user/memories/bulk-delete",
+            body={"memory_ids": memory_ids},
+        )
+
+    def delete_all_memories(self, agent_id: str = DEFAULT_AGENT_ID) -> Any:
+        self._require_authenticated("장기기억(메모리)")
+        aid = urllib.parse.quote(agent_id)
+        return self._request_json("DELETE", f"/api/apollo-api/agentic-memory-api/v1/agents/{aid}/user/memories")
+
+    def get_user_settings(self) -> Dict[str, Any]:
+        self._require_authenticated("프로필 설정")
+        res = self._request_json("GET", "/api/apollo-api/userProfile/settings")
+        if isinstance(res, dict) and isinstance(res.get("data"), dict):
+            return res["data"]
+        return res if isinstance(res, dict) else {}
+
+    def set_episodic_memory(self, enabled: bool) -> Any:
+        self._require_authenticated("장기기억(메모리) 설정")
+        return self._request_json(
+            "POST",
+            "/api/apollo-api/userProfile/setting/episodic-memory",
+            body={"episodicMemory": bool(enabled)},
+        )
+
+    # ------------------------------------------------------------------
+    # 태스크 보드 (/api/task-board)
+    # ------------------------------------------------------------------
+
+    def get_task_board(self) -> Dict[str, Any]:
+        self._require_authenticated("태스크 보드")
+        res = self._request_json("GET", "/api/task-board/board")
+        return res if isinstance(res, dict) else {}
+
+    def get_task_board_section(self, status: str, cursor: Optional[str] = None) -> Dict[str, Any]:
+        self._require_authenticated("태스크 보드")
+        st = urllib.parse.quote(status)
+        qs = f"?cursor={urllib.parse.quote(cursor)}" if cursor else ""
+        res = self._request_json("GET", f"/api/task-board/board/{st}{qs}")
+        return res if isinstance(res, dict) else {}
+
+    def get_task_goal(self, goal_id: str) -> Dict[str, Any]:
+        self._require_authenticated("태스크 보드")
+        gid = urllib.parse.quote(goal_id)
+        res = self._request_json("GET", f"/api/task-board/board/goals/{gid}")
+        return res if isinstance(res, dict) else {}
+
+    # ------------------------------------------------------------------
+    # 페르소나 & 알림 센터
+    # ------------------------------------------------------------------
+
+    def get_personas(self) -> Any:
+        self._require_authenticated("페르소나")
+        res = self._request_json("GET", "/api/user-profile/v1/personas/mdn-persona/list")
+        if isinstance(res, dict) and "data" in res:
+            return res["data"]
+        return res
+
+    def get_unread_notifications(self) -> bool:
+        self._require_authenticated("알림")
+        res = self._request_json("GET", "/api/apollo-notification-center/v1/messages/unread")
+        if isinstance(res, dict):
+            data = res.get("data")
+            if isinstance(data, dict):
+                return bool(data.get("unread"))
+            return bool(res.get("unread"))
+        return False
+
+    def mark_notifications_read(self) -> Any:
+        self._require_authenticated("알림")
+        return self._request_json("PUT", "/api/apollo-notification-center/v1/messages")
+
+    # ------------------------------------------------------------------
     # SSE Chat Streaming with automatic Last-Event-ID resume
     # ------------------------------------------------------------------
 

@@ -57,6 +57,9 @@ SUBCOMMANDS = {
     "rm",
     "auth",
     "note",
+    "memory",
+    "task",
+    "profile",
     "download",
     "serve",
     "service",
@@ -551,6 +554,182 @@ def _handle_auth(client: AdotClient, args: argparse.Namespace) -> int:
         return 0 if (me.get("authenticated") or me.get("anonymous")) else 1
     print(f"알 수 없는 auth 명령: {action}", file=sys.stderr)
     return 1
+
+
+def _handle_memory(client: AdotClient, rest: List[str]) -> int:
+    p = argparse.ArgumentParser(prog="adot memory", description="에이닷올 장기기억(메모리) 조회·삭제·설정 (로그인 필요)")
+    sub = p.add_subparsers(dest="mem_cmd")
+
+    p_list = sub.add_parser("list", help="저장된 장기기억 목록 조회")
+    p_list.add_argument("--agent", default=DEFAULT_AGENT_ID)
+    p_list.add_argument("--json", dest="as_json", action="store_true")
+
+    p_del = sub.add_parser("delete", help="특정 메모리 ID 삭제 (복수 지정 가능)")
+    p_del.add_argument("ids", nargs="+", help="삭제할 memory_id")
+    p_del.add_argument("--agent", default=DEFAULT_AGENT_ID)
+
+    p_clear = sub.add_parser("clear", help="저장된 장기기억 전체 삭제")
+    p_clear.add_argument("--agent", default=DEFAULT_AGENT_ID)
+    p_clear.add_argument("-y", "--yes", action="store_true", help="확인 프롬프트 생략")
+
+    sub.add_parser("on", help="에피소딕 장기기억 켜기")
+    sub.add_parser("off", help="에피소딕 장기기억 끄기")
+    p_st = sub.add_parser("status", help="장기기억 설정 상태 확인")
+    p_st.add_argument("--json", dest="as_json", action="store_true")
+
+    if not rest:
+        rest = ["list"]
+    ns = p.parse_args(rest)
+    cmd = ns.mem_cmd or "list"
+
+    if cmd == "list":
+        items = client.list_memories(agent_id=getattr(ns, "agent", DEFAULT_AGENT_ID))
+        if getattr(ns, "as_json", False):
+            print(json.dumps(items, ensure_ascii=False, indent=2))
+            return 0
+        if not items:
+            print("저장된 장기기억이 없습니다.")
+            return 0
+        for idx, m in enumerate(items, 1):
+            if isinstance(m, dict):
+                mid = m.get("memory_id") or m.get("id") or "-"
+                content = m.get("content") or m.get("summary") or m.get("memory") or json.dumps(m, ensure_ascii=False)
+                cat = m.get("category") or m.get("type") or ""
+                cat_s = f"[{cat}] " if cat else ""
+                print(f"{idx:2d}. {cat_s}{content}  {_c(str(mid), '2', sys.stdout)}")
+            else:
+                print(f"{idx:2d}. {m}")
+        return 0
+
+    if cmd == "delete":
+        if len(ns.ids) == 1:
+            client.delete_memory(ns.ids[0], agent_id=ns.agent)
+        else:
+            client.delete_memories(ns.ids, agent_id=ns.agent)
+        print(f"장기기억 {len(ns.ids)}건을 삭제했습니다.")
+        return 0
+
+    if cmd == "clear":
+        if not ns.yes:
+            ans = input("저장된 모든 장기기억을 삭제할까요? [y/N] ").strip().lower()
+            if ans not in ("y", "yes"):
+                print("취소했습니다.")
+                return 0
+        client.delete_all_memories(agent_id=ns.agent)
+        print("모든 장기기억을 삭제했습니다.")
+        return 0
+
+    if cmd in ("on", "off"):
+        enabled = cmd == "on"
+        client.set_episodic_memory(enabled)
+        print(f"에피소딕 장기기억을 {'켰습니다' if enabled else '껐습니다'}.")
+        return 0
+
+    if cmd == "status":
+        settings = client.get_user_settings()
+        if getattr(ns, "as_json", False):
+            print(json.dumps(settings, ensure_ascii=False, indent=2))
+            return 0
+        em = settings.get("episodicMemory")
+        print(f"에피소딕 장기기억 : {'ON' if em else 'OFF'}")
+        return 0
+
+    return 0
+
+
+def _handle_task(client: AdotClient, rest: List[str]) -> int:
+    p = argparse.ArgumentParser(prog="adot task", description="에이닷올 태스크 보드 조회 (로그인 필요)")
+    sub = p.add_subparsers(dest="task_cmd")
+
+    p_list = sub.add_parser("list", help="태스크 보드 전체 또는 상태별 목록 조회")
+    p_list.add_argument("--status", choices=["approval", "in_progress", "finished"], default=None)
+    p_list.add_argument("--json", dest="as_json", action="store_true")
+
+    p_show = sub.add_parser("show", help="특정 goal_id 상세 조회")
+    p_show.add_argument("goal_id", help="태스크 goal_id")
+    p_show.add_argument("--json", dest="as_json", action="store_true")
+
+    if not rest:
+        rest = ["list"]
+    ns = p.parse_args(rest)
+    cmd = ns.task_cmd or "list"
+
+    if cmd == "show":
+        data = client.get_task_goal(ns.goal_id)
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+
+    if getattr(ns, "status", None):
+        data = client.get_task_board_section(ns.status)
+        if getattr(ns, "as_json", False):
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+            return 0
+        items = data.get("items") or []
+        print(_c(f"[{ns.status}] ({len(items)}건)", "1;36", sys.stdout))
+        for idx, it in enumerate(items, 1):
+            gid = it.get("goal_id") or it.get("id") or "-"
+            title = it.get("title") or it.get("summary") or it.get("name") or str(it)
+            print(f"  {idx:2d}. {title}  {_c(str(gid), '2', sys.stdout)}")
+        return 0
+
+    board = client.get_task_board()
+    if getattr(ns, "as_json", False):
+        print(json.dumps(board, ensure_ascii=False, indent=2))
+        return 0
+
+    labels = [("approval", "승인 대기"), ("in_progress", "진행 중"), ("finished", "완료")]
+    total_shown = 0
+    for key, label in labels:
+        sec = board.get(key) if isinstance(board.get(key), dict) else {}
+        items = sec.get("items") or []
+        count = sec.get("count", len(items))
+        print(_c(f"■ {label} ({count}건)", "1;36", sys.stdout))
+        for idx, it in enumerate(items, 1):
+            gid = it.get("goal_id") or it.get("id") or "-"
+            title = it.get("title") or it.get("summary") or it.get("name") or json.dumps(it, ensure_ascii=False)
+            print(f"  {idx:2d}. {title}  {_c(str(gid), '2', sys.stdout)}")
+            total_shown += 1
+    if total_shown == 0:
+        print("표시할 태스크가 없습니다.")
+    return 0
+
+
+def _handle_profile(client: AdotClient, rest: List[str]) -> int:
+    p = argparse.ArgumentParser(prog="adot profile", description="에이닷올 프로필·페르소나·알림 상태 조회 (로그인 필요)")
+    p.add_argument("--json", dest="as_json", action="store_true")
+    p.add_argument("--mark-read", action="store_true", help="미읽음 알림 전체 읽음 처리")
+    ns = p.parse_args(rest)
+
+    if ns.mark_read:
+        client.mark_notifications_read()
+        print("모든 알림을 읽음 처리했습니다.")
+        return 0
+
+    me = client.ensure_session()
+    settings = client.get_user_settings()
+    unread = client.get_unread_notifications()
+    try:
+        personas = client.get_personas()
+    except Exception:
+        personas = None
+
+    if ns.as_json:
+        print(
+            json.dumps(
+                {"me": me, "settings": settings, "unread_notifications": unread, "personas": personas},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
+
+    print(_c("에이닷올 프로필", "1;36", sys.stdout))
+    print(f"  세션 상태         : {'로그인됨' if me.get('authenticated') else '익명'}")
+    print(f"  에피소딕 장기기억 : {'ON' if settings.get('episodicMemory') else 'OFF'}")
+    print(f"  미읽음 알림       : {'있음' if unread else '없음'}")
+    if isinstance(personas, dict) and isinstance(personas.get("personas"), list):
+        print(f"  등록 페르소나 수  : {len(personas['personas'])}개")
+    return 0
 
 
 def _handle_note(client: AdotClient, rest: List[str]) -> int:
@@ -1710,6 +1889,15 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
         if sub == "note":
             client = AdotClient()
             return _handle_note(client, rest)
+        if sub == "memory":
+            client = AdotClient()
+            return _handle_memory(client, rest)
+        if sub == "task":
+            client = AdotClient()
+            return _handle_task(client, rest)
+        if sub == "profile":
+            client = AdotClient()
+            return _handle_profile(client, rest)
         if sub == "download":
             p = argparse.ArgumentParser(prog="adot download", description="드라이브 파일/이미지 다운로드")
             p.add_argument("target", help="drive_file_id 또는 전체 URL")

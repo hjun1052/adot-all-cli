@@ -30,12 +30,16 @@ MODEL_TO_AGENT: Dict[str, str] = {
     "adot-all": "b2c_core_agent",
     "b2c_core_agent": "b2c_core_agent",
     "b2c_call_agent": "b2c_call_agent",
+    "b2c_front_call_agent": "b2c_front_call_agent",
+    "b2c_front_sms_agent": "b2c_front_sms_agent",
 }
 
 AVAILABLE_MODELS: List[Dict[str, Any]] = [
     {"id": "adot-all", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
     {"id": "b2c_core_agent", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
     {"id": "b2c_call_agent", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
+    {"id": "b2c_front_call_agent", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
+    {"id": "b2c_front_sms_agent", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
 ]
 
 _DATA_URI_RE = re.compile(r"^data:([^;,]+)?;base64,(.+)$", re.DOTALL)

@@ -289,6 +289,50 @@ class TestPresetsAndFileMentions(unittest.TestCase):
             self.assertIn("에이닷올 대화 기록", html_content)
             self.assertIn("반가워요", html_content)
 
+    def test_memory_task_profile_cli_and_mcp(self) -> None:
+        from adot_cli.cli import _handle_memory, _handle_profile, _handle_task
+        from adot_cli.mcp_server import AdotMCPServer
+
+        fake_client = mock.MagicMock()
+        fake_client.ensure_session.return_value = {"authenticated": True, "anonymous": False}
+        fake_client.list_memories.return_value = [
+            {"memory_id": "m-1", "category": "취향", "content": "사용자는 Python CLI 개발을 선호함"}
+        ]
+        fake_client.get_user_settings.return_value = {"episodicMemory": True}
+        fake_client.get_task_board.return_value = {
+            "approval": {"items": [], "count": 0},
+            "in_progress": {"items": [{"goal_id": "g-1", "title": "식당 예약 확인"}], "count": 1},
+            "finished": {"items": [], "count": 0},
+        }
+        fake_client.get_unread_notifications.return_value = False
+        fake_client.get_personas.return_value = {"personas": [{"personaId": "p-1"}]}
+
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            self.assertEqual(_handle_memory(fake_client, ["list"]), 0)
+            self.assertEqual(_handle_memory(fake_client, ["on"]), 0)
+            self.assertEqual(_handle_task(fake_client, ["list"]), 0)
+            self.assertEqual(_handle_profile(fake_client, []), 0)
+        out = buf.getvalue()
+        self.assertIn("Python CLI", out)
+        self.assertIn("식당 예약 확인", out)
+        self.assertIn("에피소딕 장기기억 : ON", out)
+
+        mcp = AdotMCPServer(client=fake_client)
+        r_mem = mcp.handle_message(
+            {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "adot_memory_list", "arguments": {}}}
+        )
+        assert r_mem is not None
+        self.assertFalse(r_mem["result"]["isError"])
+        self.assertIn("Python CLI", r_mem["result"]["content"][0]["text"])
+
+        r_task = mcp.handle_message(
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "adot_task_board", "arguments": {}}}
+        )
+        assert r_task is not None
+        self.assertFalse(r_task["result"]["isError"])
+        self.assertIn("식당 예약 확인", r_task["result"]["content"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

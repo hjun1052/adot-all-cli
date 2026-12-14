@@ -96,6 +96,32 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             "required": ["note_id"],
         },
     },
+    {
+        "name": "adot_memory_list",
+        "description": "List the user's long-term Agentic Memories stored in SKT A.ll. Requires a logged-in session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agent_id": {
+                    "type": "string",
+                    "description": f"Optional agent_id (default: {DEFAULT_AGENT_ID})",
+                },
+            },
+        },
+    },
+    {
+        "name": "adot_task_board",
+        "description": "Retrieve the user's A.ll Task Board (approval, in_progress, finished goals). Requires a logged-in session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "goal_id": {
+                    "type": "string",
+                    "description": "Optional specific goal_id to fetch detailed status",
+                },
+            },
+        },
+    },
 ]
 
 
@@ -229,6 +255,17 @@ class AdotMCPServer:
             if bool(args.get("include_transcript", False)):
                 out_obj["transcript"] = self.client.get_note_transcript(note_id)
             return json.dumps(out_obj, ensure_ascii=False, indent=2)
+
+        if name == "adot_memory_list":
+            agent_id = str(args.get("agent_id") or DEFAULT_AGENT_ID).strip()
+            memories = self.client.list_memories(agent_id=agent_id)
+            return json.dumps({"agent_id": agent_id, "memories": memories}, ensure_ascii=False, indent=2)
+
+        if name == "adot_task_board":
+            goal_id = str(args.get("goal_id") or "").strip()
+            if goal_id:
+                return json.dumps(self.client.get_task_goal(goal_id), ensure_ascii=False, indent=2)
+            return json.dumps(self.client.get_task_board(), ensure_ascii=False, indent=2)
 
         raise ValueError(f"Unknown tool: {name}")
 
