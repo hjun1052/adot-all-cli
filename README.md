@@ -15,18 +15,16 @@ SKT **에이닷올 (`https://all.adot.ai`)** 을 macOS, Linux, Windows 터미널
 
 ## 설치 (macOS / Linux / Windows)
 
-### 1. GitHub 설치 스크립트 (권장 — Private 레포 지원)
-
-`gh auth login` 상태이거나 `GH_TOKEN`(또는 `GITHUB_TOKEN`) 환경변수가 있으면 프라이빗 레포에서도 바로 설치됩니다.
+### 1. 원라인 설치 스크립트 (권장)
 
 **macOS / Linux:**
 ```bash
-gh api repos/hjun1052/adot-all-cli/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | bash
+curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 ```powershell
-gh api repos/hjun1052/adot-all-cli/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Invoke-Expression
+irm https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.ps1 | iex
 ```
 
 ### 2. Python 패키지 설치 (`pip` / `pipx` / `uv`)
