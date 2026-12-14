@@ -193,6 +193,54 @@ class TestPresetsAndFileMentions(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("종료하려면 Ctrl+C를 한 번 더 누르거나 Ctrl+D를 누르세요.", out.getvalue())
 
+    def test_streaming_markdown_renderer(self) -> None:
+        from adot_cli.markdown import StreamingMarkdownRenderer
+
+        buf = io.StringIO()
+        r = StreamingMarkdownRenderer(stream=buf, enabled=True)
+        r.feed("## 제목\n- **굵게** 그리고 `code`\n```python\nprint(1)\n```\n")
+        r.finish()
+        rendered = buf.getvalue()
+        self.assertIn("\033[1;36m제목\033[0m", rendered)
+        self.assertIn("•", rendered)
+        self.assertIn("\033[1m굵게\033[0m", rendered)
+        self.assertIn("── python", rendered)
+        self.assertIn("print(1)", rendered)
+
+    def test_cmd_helpers_project_context_glob_and_html_export(self) -> None:
+        from adot_cli.cli import (
+            _clean_generated_command,
+            _export_conversation_html,
+            find_project_context,
+            is_dangerous_command,
+        )
+
+        self.assertEqual(_clean_generated_command("```bash\n$ ls -la\n```"), "ls -la")
+        self.assertTrue(is_dangerous_command("rm -rf /tmp/foo"))
+        self.assertFalse(is_dangerous_command("ls -la"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".adot.md").write_text("항상 한국어로 간결하게 답해라.", encoding="utf-8")
+            sub = root / "nested" / "src"
+            sub.mkdir(parents=True)
+            (sub / "a.py").write_text("x = 1\n", encoding="utf-8")
+            (sub / "b.py").write_text("y = 2\n", encoding="utf-8")
+
+            found = find_project_context(sub)
+            self.assertIsNotNone(found)
+            assert found is not None
+            self.assertIn("간결하게", found[1])
+
+            glob_expanded = expand_file_mentions(f"리뷰 @{sub}/*.py")
+            self.assertIn("x = 1", glob_expanded)
+            self.assertIn("y = 2", glob_expanded)
+
+            html_path = _export_conversation_html("conv-1", [("user", "안녕"), ("assistant", "반가워요")], root / "out.html")
+            html_content = html_path.read_text(encoding="utf-8")
+            self.assertIn("에이닷올 대화 기록", html_content)
+            self.assertIn("반가워요", html_content)
+
 
 if __name__ == "__main__":
     unittest.main()

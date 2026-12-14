@@ -20,9 +20,12 @@ $ adot "오늘 서울 날씨 어때?"
 ⋯ 날씨를 찾아보고 있어요
 오늘 서울은 맑고 기온은 6.8도예요. 🌤
 
-# 2) 파이프 · 프리셋 · @파일 멘션
+# 2) 파이프 · 프리셋 · @파일/글롭 멘션 · 셸 명령어 생성
 $ git diff | adot -p commit
-$ adot -p review @adot_cli/server.py
+$ adot -p review @adot_cli/*.py
+$ adot cmd "최근 7일간 바뀐 10MB 이상 파일 찾아줘"
+find . -type f -mtime -7 -size +10M
+[y] 실행 / [c] 복사 / [n] 취소 (기본 n):
 
 # 3) 로컬 OpenAI 호환 서버 + 웹 대시보드 (/ui)
 $ adot serve --port 8787
@@ -141,10 +144,14 @@ adot "오늘 서울 날씨 어때?"                   # 단발성 질문 (실시
 adot -c "그럼 내일은 어때?"                   # 직전 대화 이어서 질문
 adot --conv <conversation_id> "이어서 질문"   # 특정 대화 ID 지정
 adot -s "영어로 한 문장만 답해줘" "안녕하세요" # 시스템 지침 지정
-adot -p review @adot_cli/server.py          # 프리셋 + @파일 내용 자동 첨부
+adot -p review @adot_cli/*.py               # 프리셋 + @파일/글롭 내용 자동 첨부
 git diff | adot -p commit                   # stdin 파이프 + 커밋 메시지 프리셋
+adot cmd "포트 8787 쓰는 프로세스 찾아줘"      # OS/셸 맞춤 명령어 생성 & 확인 후 실행/복사
+adot --raw "마크다운 원문 출력"               # 터미널 ANSI 마크다운 렌더링 비활성화
 adot --json "2 + 3은?"                      # JSON 출력 (스크립트 연동)
 ```
+
+> **프로젝트 컨텍스트 자동 주입**: 현재 폴더(또는 상위 Git 루트)에 `.adot.md` 또는 `ADOT.md`가 있으면 자동으로 프로젝트 지침으로 주입됩니다 (`--no-context`로 비활성화).
 
 ### 프롬프트 프리셋 관리 (`adot preset`)
 
@@ -172,9 +179,10 @@ adot preset remove sql
 ### 대화 관리 · 파일 첨부 · 에이닷올 노트
 
 ```bash
-# 대화 관리
+# 대화 관리 및 내보내기 (Markdown / HTML / JSON)
 adot list
 adot history [conversation_id]
+adot export [conversation_id] -o chat.html
 adot rename <conv_id> "새 제목"
 adot delete <conv_id>
 

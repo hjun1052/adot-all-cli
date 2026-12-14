@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import glob
+import html as html_lib
 import json
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 import webbrowser
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 try:
     import readline  # noqa: F401 — enables line editing & history in input()
@@ -20,6 +23,7 @@ except ImportError:
 
 from . import __version__
 from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, ChatResult, get_default_config_dir
+from .markdown import StreamingMarkdownRenderer
 from .mcp_server import run_mcp_server
 from .server import DEFAULT_HOST, DEFAULT_PORT, run_server
 from .service import (
@@ -52,6 +56,8 @@ SUBCOMMANDS = {
     "update",
     "mcp",
     "preset",
+    "cmd",
+    "export",
 }
 
 BUILTIN_PRESETS: Dict[str, str] = {
@@ -63,7 +69,42 @@ BUILTIN_PRESETS: Dict[str, str] = {
     "explain": "이 코드 또는 개념이 어떻게 동작하는지 핵심 구조와 흐름 중심으로 알기 쉽게 설명해줘.",
 }
 
-_FILE_MENTION_RE = re.compile(r"(?<!\S)@([A-Za-z0-9_./\\~:-]+)")
+_FILE_MENTION_RE = re.compile(r"(?<!\S)@([A-Za-z0-9_./\\~:*?-]+)")
+
+_DANGEROUS_CMD_PATTERNS = [
+    re.compile(r"\brm\s+-[^\s]*r[^\s]*f", re.IGNORECASE),
+    re.compile(r"\brm\s+-[^\s]*f[^\s]*r", re.IGNORECASE),
+    re.compile(r"\bsudo\s+rm\b", re.IGNORECASE),
+    re.compile(r"\bmkfs\b", re.IGNORECASE),
+    re.compile(r"\bdd\s+if=", re.IGNORECASE),
+    re.compile(r">\s*/dev/(sd|disk|nvme)", re.IGNORECASE),
+    re.compile(r"\bFormat-Volume\b", re.IGNORECASE),
+    re.compile(r"\bRemove-Item\b.*-Recurse.*-Force", re.IGNORECASE),
+    re.compile(r":\(\)\s*\{"),
+]
+
+
+def is_dangerous_command(command: str) -> bool:
+    return any(p.search(command) for p in _DANGEROUS_CMD_PATTERNS)
+
+
+def find_project_context(start_dir: Optional[Path] = None, max_bytes: int = 16 * 1024) -> Optional[Tuple[Path, str]]:
+    """Walk up from start_dir (up to 5 levels or git root) for .adot.md or ADOT.md."""
+    cur = (start_dir or Path.cwd()).resolve()
+    for _ in range(6):
+        for fname in (".adot.md", "ADOT.md"):
+            cand = cur / fname
+            if cand.is_file():
+                try:
+                    raw = cand.read_bytes()[:max_bytes].decode("utf-8", errors="replace").strip()
+                    if raw:
+                        return cand, raw
+                except OSError:
+                    pass
+        if (cur / ".git").exists() or cur.parent == cur:
+            break
+        cur = cur.parent
+    return None
 
 
 def load_presets(config_dir: Optional[Path] = None) -> Dict[str, str]:
@@ -112,28 +153,46 @@ def remove_custom_preset(name: str, config_dir: Optional[Path] = None) -> bool:
     return True
 
 
-def expand_file_mentions(text: str, max_bytes_per_file: int = 128 * 1024) -> str:
-    """Expand inline @path/to/file mentions into fenced file content blocks when the file exists."""
+def expand_file_mentions(text: str, max_bytes_per_file: int = 128 * 1024, max_glob_files: int = 10) -> str:
+    """Expand inline @path/to/file or @src/*.py glob mentions into fenced file content blocks."""
     attached_blocks: List[str] = []
     seen: set[Path] = set()
 
+    def _add_file(display_name: str, candidate: Path) -> bool:
+        if not candidate.is_file():
+            return False
+        resolved = candidate.resolve()
+        if resolved in seen:
+            return True
+        try:
+            raw = resolved.read_bytes()
+            if b"\x00" in raw[:4096]:
+                return False
+            seen.add(resolved)
+            content = raw[:max_bytes_per_file].decode("utf-8", errors="replace")
+            if len(raw) > max_bytes_per_file:
+                content += "\n... (truncated)"
+            attached_blocks.append(f"### File: {display_name}\n```\n{content}\n```")
+            return True
+        except OSError:
+            return False
+
     def _replace(match: re.Match) -> str:
         raw_path = match.group(1).rstrip(".,;:!?)")
+        if "*" in raw_path or "?" in raw_path:
+            matches = sorted(glob.glob(os.path.expanduser(raw_path), recursive=True))
+            added_any = False
+            count = 0
+            for m_path in matches:
+                if count >= max_glob_files:
+                    break
+                if _add_file(m_path, Path(m_path)):
+                    added_any = True
+                    count += 1
+            return raw_path if added_any else match.group(0)
+
         candidate = Path(raw_path).expanduser()
-        if candidate.is_file():
-            resolved = candidate.resolve()
-            if resolved not in seen:
-                seen.add(resolved)
-                try:
-                    raw = resolved.read_bytes()
-                    if b"\x00" in raw[:4096]:
-                        return match.group(0)
-                    content = raw[:max_bytes_per_file].decode("utf-8", errors="replace")
-                    if len(raw) > max_bytes_per_file:
-                        content += "\n... (truncated)"
-                    attached_blocks.append(f"### File: {raw_path}\n```\n{content}\n```")
-                except OSError:
-                    return match.group(0)
+        if _add_file(raw_path, candidate):
             return raw_path
         return match.group(0)
 
@@ -226,8 +285,13 @@ def _run_turn(
     save_images_dir: Optional[Path] = None,
     show_progress: bool = True,
     as_json: bool = False,
+    render_markdown: bool = True,
 ) -> ChatResult:
     progress = ProgressLine(enabled=show_progress and not as_json)
+    md_renderer = StreamingMarkdownRenderer(
+        stream=sys.stdout,
+        enabled=(render_markdown and not as_json and _use_color(sys.stdout)),
+    )
     started_text = False
 
     def on_progress(text: str, status: str) -> None:
@@ -244,8 +308,7 @@ def _run_turn(
             progress.clear()
             started_text = True
         if not as_json:
-            sys.stdout.write(chunk)
-            sys.stdout.flush()
+            md_renderer.feed(chunk)
 
     try:
         result = client.chat(
@@ -260,6 +323,7 @@ def _run_turn(
     except KeyboardInterrupt:
         progress.clear()
         if not as_json:
+            md_renderer.finish()
             sys.stderr.write(f"\n{_c('[취소됨]', '33', sys.stderr)}\n")
         raise
     finally:
@@ -302,9 +366,12 @@ def _run_turn(
         )
         return result
 
-    if started_text and not result.text.endswith("\n"):
-        sys.stdout.write("\n")
-        sys.stdout.flush()
+    if started_text:
+        if md_renderer.enabled:
+            md_renderer.finish()
+        elif not result.text.endswith("\n"):
+            sys.stdout.write("\n")
+            sys.stdout.flush()
 
     if result.cards:
         sys.stdout.write("\n")
@@ -668,6 +735,191 @@ def _handle_service(rest: List[str]) -> int:
     return 1
 
 
+def _detect_shell_env() -> Tuple[str, str]:
+    if sys.platform == "darwin":
+        os_name = "macOS"
+        shell_name = Path(os.environ.get("SHELL") or "zsh").name
+    elif sys.platform == "win32":
+        os_name = "Windows"
+        shell_name = "PowerShell" if os.environ.get("PSModulePath") else "cmd"
+    else:
+        os_name = "Linux"
+        shell_name = Path(os.environ.get("SHELL") or "bash").name
+    return os_name, shell_name
+
+
+def _clean_generated_command(raw: str) -> str:
+    txt = raw.strip()
+    m = re.search(r"```(?:[a-zA-Z0-9_-]+)?\s*\n(.*?)\n```", txt, re.DOTALL)
+    if m:
+        txt = m.group(1).strip()
+    lines = [line.strip() for line in txt.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    cmd = lines[0]
+    if cmd.startswith("$ "):
+        cmd = cmd[2:].strip()
+    if len(cmd) >= 2 and cmd[0] == "`" and cmd[-1] == "`":
+        cmd = cmd[1:-1].strip()
+    return cmd
+
+
+def _handle_cmd(rest: List[str]) -> int:
+    p = argparse.ArgumentParser(
+        prog="adot cmd",
+        description="자연어 요청을 현재 OS/셸 명령어로 변환하고 확인 후 실행 또는 복사",
+    )
+    p.add_argument("-y", "--yes", action="store_true", help="확인 없이 즉시 실행 (위험 명령은 제외)")
+    p.add_argument("--copy", action="store_true", help="생성된 명령어를 클립보드에 자동 복사")
+    p.add_argument("--dry-run", action="store_true", help="명령어만 출력하고 종료")
+    p.add_argument("request", nargs="+", help="원하는 작업 설명")
+    ns = p.parse_args(rest)
+
+    os_name, shell_name = _detect_shell_env()
+    user_req = " ".join(ns.request).strip()
+    prompt = (
+        f"[시스템 지침]\n"
+        f"당신은 {os_name} ({shell_name}) 셸 전문가입니다.\n"
+        f"사용자의 요청을 수행하는 정확하고 안전한 한 줄 셸 명령어만 출력하세요.\n"
+        f"설명, 마크다운 코드블록(```), 앞의 '$ ' 기호 없이 오직 실행 가능한 명령어 1줄만 출력하세요.\n\n"
+        f"[요청]\n{user_req}"
+    )
+
+    client = AdotClient()
+    progress = ProgressLine(enabled=True)
+    try:
+        res = client.chat(
+            text=prompt,
+            on_progress=lambda t, s: progress.update(t, s),
+        )
+    finally:
+        progress.clear()
+
+    if res.error and not res.text:
+        print(f"{_c('오류:', '31', sys.stderr)} {res.error}", file=sys.stderr)
+        return 1
+
+    command = _clean_generated_command(res.text)
+    if not command:
+        print("명령어를 생성하지 못했습니다.", file=sys.stderr)
+        return 1
+
+    dangerous = is_dangerous_command(command)
+    print(_c(command, "1;36", sys.stdout))
+    if dangerous:
+        print(_c("⚠️  주의: 파일 삭제 또는 시스템 변경이 포함된 위험한 명령어일 수 있습니다!", "1;31", sys.stderr), file=sys.stderr)
+
+    if ns.copy:
+        try:
+            write_clipboard(command)
+            print(_c("클립보드에 복사했습니다.", "32", sys.stderr), file=sys.stderr)
+        except RuntimeError as exc:
+            print(f"복사 실패: {exc}", file=sys.stderr)
+        if ns.dry_run:
+            return 0
+
+    if ns.dry_run or not sys.stdin.isatty():
+        return 0
+
+    if ns.yes and not dangerous:
+        choice = "y"
+    else:
+        try:
+            choice = input(_c("[y] 실행 / [c] 복사 / [n] 취소 (기본 n): ", "2", sys.stdout)).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 0
+
+    if choice == "c":
+        try:
+            write_clipboard(command)
+            print(_c("클립보드에 복사했습니다.", "32", sys.stdout))
+        except RuntimeError as exc:
+            print(f"복사 실패: {exc}", file=sys.stderr)
+            return 1
+        return 0
+
+    if choice == "y":
+        proc = subprocess.run(command, shell=True)
+        return proc.returncode
+
+    return 0
+
+
+def _export_conversation_html(conv_id: str, turns: List[Tuple[str, str]], dest: Path) -> Path:
+    blocks = []
+    for role, text in turns:
+        cls = "user" if role == "user" else "assistant"
+        label = "나" if role == "user" else "에이닷올"
+        escaped = html_lib.escape(text).replace("\n", "<br>")
+        blocks.append(f'<div class="msg {cls}"><div class="role">{label}</div><div class="body">{escaped}</div></div>')
+
+    doc = (
+        "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\">"
+        f"<title>에이닷올 대화 ({html_lib.escape(conv_id)})</title>"
+        "<style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#0d1117;color:#e6edf3;"
+        "max-width:820px;margin:32px auto;padding:0 16px;line-height:1.6}h1{font-size:20px;border-bottom:1px solid #30363d;padding-bottom:10px}"
+        ".msg{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px 16px;margin:12px 0}"
+        ".msg.user{border-left:4px solid #58a6ff}.msg.assistant{border-left:4px solid #8b5cf6}"
+        ".role{font-size:12px;color:#8b949e;margin-bottom:6px;font-weight:600}</style></head><body>"
+        f"<h1>에이닷올 대화 기록 (<code>{html_lib.escape(conv_id)}</code>)</h1>"
+        + "\n".join(blocks)
+        + "</body></html>"
+    )
+    out = dest.expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(doc, encoding="utf-8")
+    return out
+
+
+def _handle_export(rest: List[str]) -> int:
+    p = argparse.ArgumentParser(prog="adot export", description="대화 기록을 Markdown / HTML / JSON으로 내보내기")
+    p.add_argument("conv_id", nargs="?", help="대화 ID (생략 시 마지막 대화)")
+    p.add_argument("-o", "--output", required=True, help="저장할 파일 경로")
+    p.add_argument("--format", dest="fmt", choices=["md", "html", "json"], default=None, help="출력 형식 (생략 시 확장자 자동 판별)")
+    ns = p.parse_args(rest)
+
+    client = AdotClient()
+    cid = ns.conv_id or client.get_last_conversation_id()
+    if not cid:
+        print("내보낼 대화 ID가 없습니다.", file=sys.stderr)
+        return 1
+
+    dest = Path(ns.output)
+    fmt = ns.fmt or dest.suffix.lstrip(".").lower()
+    if fmt not in ("md", "html", "json"):
+        fmt = "md"
+
+    msgs = list(reversed(client.list_messages(cid)))
+    turns: List[Tuple[str, str]] = []
+    for m in msgs:
+        role = str(m.get("role") or "assistant")
+        content = m.get("content") or []
+        texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+        text = "\n".join(t for t in texts if t).strip()
+        if text:
+            turns.append((role, text))
+
+    if fmt == "json":
+        dest.expanduser().parent.mkdir(parents=True, exist_ok=True)
+        dest.expanduser().write_text(
+            json.dumps(
+                {"conversation_id": cid, "messages": [{"role": r, "content": t} for r, t in turns]},
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        saved = dest.expanduser()
+    elif fmt == "html":
+        saved = _export_conversation_html(cid, turns, dest)
+    else:
+        saved = _export_conversation_markdown(client, cid, dest)
+
+    print(f"내보내기 완료 ({fmt}): {saved}")
+    return 0
+
+
 def _handle_preset(rest: List[str]) -> int:
     p = argparse.ArgumentParser(prog="adot preset", description="프롬프트 프리셋 관리 (-p / --preset)")
     sub = p.add_subparsers(dest="preset_cmd")
@@ -1012,6 +1264,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--save-images", dest="save_images_dir", help="생성된 이미지를 저장할 디렉터리")
     parser.add_argument("--agent", default=DEFAULT_AGENT_ID, help=f"에이전트 ID (기본값: {DEFAULT_AGENT_ID})")
     parser.add_argument("--no-progress", action="store_true", help="진행 상태 메시지 숨김")
+    parser.add_argument("--raw", action="store_true", help="마크다운 ANSI 렌더링 끄고 원문 그대로 출력")
+    parser.add_argument("--no-context", action="store_true", help="현재 폴더의 .adot.md / ADOT.md 자동 주입 비활성화")
     parser.add_argument("--json", dest="as_json", action="store_true", help="JSON 형식으로 결과 출력")
     parser.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
     parser.add_argument("prompt", nargs="*", help="질문 내용 또는 서브커맨드 (chat, serve, list, history, rename, delete, note, download, auth)")
@@ -1103,6 +1357,10 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
             return _handle_update(rest)
         if sub == "preset":
             return _handle_preset(rest)
+        if sub == "cmd":
+            return _handle_cmd(rest)
+        if sub == "export":
+            return _handle_export(rest)
         if sub == "mcp":
             p = argparse.ArgumentParser(prog="adot mcp", description="MCP(Model Context Protocol) stdio 서버 실행")
             p.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
@@ -1175,6 +1433,12 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
     save_dir = Path(ns.save_images_dir) if ns.save_images_dir else None
 
     system_prompt = ns.system_prompt
+    if not ns.no_context:
+        proj_ctx = find_project_context()
+        if proj_ctx:
+            _, ctx_text = proj_ctx
+            system_prompt = f"[프로젝트 컨텍스트]\n{ctx_text}\n\n{system_prompt}" if system_prompt else f"[프로젝트 컨텍스트]\n{ctx_text}"
+
     if ns.preset:
         presets = load_presets()
         if ns.preset not in presets:
@@ -1220,6 +1484,7 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
             save_images_dir=save_dir,
             show_progress=not ns.no_progress,
             as_json=ns.as_json,
+            render_markdown=not ns.raw,
         )
         return 1 if res.error else 0
     except AdotAPIError as exc:
