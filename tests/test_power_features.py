@@ -1,0 +1,183 @@
+"""Unit tests for MCP server, OpenAI tool calling/JSON mode, dashboard, presets, and @file mentions."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+from adot_cli.cli import (
+    expand_file_mentions,
+    load_presets,
+    remove_custom_preset,
+    save_custom_preset,
+)
+from adot_cli.client import ChatResult
+from adot_cli.mcp_server import AdotMCPServer
+from adot_cli.server import OpenAICompatServer, clean_json_output, parse_tool_calls
+
+
+class TestMCPServer(unittest.TestCase):
+    def test_mcp_initialize_list_and_call(self) -> None:
+        fake_client = mock.MagicMock()
+        fake_client.chat.return_value = ChatResult(
+            dialog_id="dlg-1",
+            conversation_id="conv-mcp-1",
+            text="서울은 맑아요.",
+            ended="done",
+            sources=[{"title": "기상청", "url": "https://weather.go.kr"}],
+        )
+
+        srv = AdotMCPServer(client=fake_client)
+        in_lines = "\n".join(
+            [
+                json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
+                json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+                json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {"name": "adot_chat", "arguments": {"prompt": "서울 날씨"}},
+                    }
+                ),
+            ]
+        ) + "\n"
+        out_buf = io.StringIO()
+        srv.serve_stdio(in_stream=io.StringIO(in_lines), out_stream=out_buf)
+
+        responses = [json.loads(line) for line in out_buf.getvalue().splitlines() if line.strip()]
+        self.assertEqual(len(responses), 3)  # notification produces no response
+        self.assertEqual(responses[0]["id"], 1)
+        self.assertEqual(responses[0]["result"]["serverInfo"]["name"], "adot-all-cli")
+        tool_names = [t["name"] for t in responses[1]["result"]["tools"]]
+        self.assertIn("adot_chat", tool_names)
+        self.assertIn("adot_note_search", tool_names)
+        self.assertFalse(responses[2]["result"]["isError"])
+        payload = json.loads(responses[2]["result"]["content"][0]["text"])
+        self.assertEqual(payload["text"], "서울은 맑아요.")
+        self.assertEqual(payload["conversation_id"], "conv-mcp-1")
+
+
+class TestToolCallingJsonModeAndDashboard(unittest.TestCase):
+    def test_parse_tool_calls_and_clean_json(self) -> None:
+        raw = '<tool_call>{"name": "get_weather", "arguments": {"city": "Seoul"}}</tool_call>'
+        calls, remaining = parse_tool_calls(raw)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["function"]["name"], "get_weather")
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"city": "Seoul"})
+        self.assertEqual(remaining, "")
+
+        fenced = '```json\n{"ok": true, "n": 42}\n```'
+        self.assertEqual(clean_json_output(fenced), '{"ok": true, "n": 42}')
+
+    def test_server_tool_calling_json_mode_and_ui(self) -> None:
+        fake_client = mock.MagicMock()
+        fake_client._me_cache = {"authenticated": False, "anonymous": True}
+        fake_client.ensure_session.return_value = {"authenticated": False, "anonymous": True}
+        fake_client.create_conversation.return_value = {"id": "conv-tc"}
+
+        srv = OpenAICompatServer(("127.0.0.1", 0), client_factory=lambda: fake_client)
+        port = srv.server_address[1]
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        try:
+            # 1. Dashboard /ui and /api/stats
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/ui") as r:
+                self.assertEqual(r.status, 200)
+                self.assertIn("adot-all-cli Local Gateway", r.read().decode("utf-8"))
+
+            # 2. Tool calling (non-streaming)
+            fake_client.chat.return_value = ChatResult(
+                dialog_id="d1",
+                conversation_id="conv-tc",
+                text='<tool_call>{"name": "calc", "arguments": {"x": 2, "y": 3}}</tool_call>',
+                ended="done",
+            )
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/chat/completions",
+                data=json.dumps(
+                    {
+                        "model": "adot-all",
+                        "messages": [{"role": "user", "content": "2+3 계산해"}],
+                        "tools": [
+                            {
+                                "type": "function",
+                                "function": {"name": "calc", "description": "Add numbers"},
+                            }
+                        ],
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as r:
+                data = json.loads(r.read())
+                self.assertEqual(data["choices"][0]["finish_reason"], "tool_calls")
+                tc = data["choices"][0]["message"]["tool_calls"][0]
+                self.assertEqual(tc["function"]["name"], "calc")
+                self.assertEqual(json.loads(tc["function"]["arguments"]), {"x": 2, "y": 3})
+
+            # 3. JSON mode (strips ```json fences)
+            fake_client.chat.return_value = ChatResult(
+                dialog_id="d2",
+                conversation_id="conv-tc",
+                text='```json\n{"answer": 5}\n```',
+                ended="done",
+            )
+            req2 = urllib.request.Request(
+                f"http://127.0.0.1:{port}/v1/chat/completions",
+                data=json.dumps(
+                    {
+                        "model": "adot-all",
+                        "messages": [{"role": "user", "content": "json으로 답해"}],
+                        "response_format": {"type": "json_object"},
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req2) as r:
+                data2 = json.loads(r.read())
+                self.assertEqual(json.loads(data2["choices"][0]["message"]["content"]), {"answer": 5})
+
+            # 4. /api/stats reflects requests
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/stats") as r:
+                stats = json.loads(r.read())
+                self.assertGreaterEqual(stats["total_requests"], 2)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
+class TestPresetsAndFileMentions(unittest.TestCase):
+    def test_custom_presets_crud(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp)
+            self.assertIn("commit", load_presets(cfg))
+            save_custom_preset("mytest", "테스트 지침", config_dir=cfg)
+            self.assertEqual(load_presets(cfg)["mytest"], "테스트 지침")
+            self.assertTrue(remove_custom_preset("mytest", config_dir=cfg))
+            self.assertNotIn("mytest", load_presets(cfg))
+
+    def test_expand_file_mentions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / "hello.py"
+            sample.write_text("print('hi')\n", encoding="utf-8")
+            expanded = expand_file_mentions(f"리뷰해줘 @{sample}")
+            self.assertIn("print('hi')", expanded)
+            self.assertIn("### File:", expanded)
+
+            # Non-existent @mention stays untouched
+            untouched = expand_file_mentions("hello @nonexistent_user_handle")
+            self.assertEqual(untouched, "hello @nonexistent_user_handle")
+
+
+if __name__ == "__main__":
+    unittest.main()

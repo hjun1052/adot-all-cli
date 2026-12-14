@@ -57,8 +57,11 @@ adot
 # 단발성 질문 (실시간 스트리밍)
 adot "오늘 서울 날씨 어때?"
 
-# 시스템 지침 지정 (-s / --system)
+# 시스템 지침 (-s) · 프리셋 (-p) · @파일 멘션
 adot -s "영어로 한 문장만 답해줘" "안녕하세요"
+adot -p review @adot_cli/server.py
+git diff | adot -p commit
+adot preset list / add / remove
 
 # 직전 대화 이어서 질문 (-c / --continue)
 adot -c "그럼 내일은 어때?"
@@ -182,9 +185,10 @@ adot serve --host 127.0.0.1 --port 8787 --api-key my-secret-key
 
 ### 지원 엔드포인트
 
+- `GET /ui` — 내장 로컬 웹 대시보드 (세션 상태, 실시간 요청 로그, 테스트 채팅)
 - `GET /health` (`HEAD /health`) — 헬스체크
 - `GET /v1/models` — 모델 목록 (`adot-all`, `b2c_core_agent`, `b2c_call_agent`)
-- `POST /v1/chat/completions` — 일반 응답 및 SSE 스트리밍(`stream: true`, `stream_options.include_usage: true`)
+- `POST /v1/chat/completions` — 일반 응답, SSE 스트리밍(`stream_options.include_usage`), **Tool Calling (`tools` / `tool_choice`)**, **JSON Mode (`response_format`)**
 - `POST /v1/responses` — OpenAI Responses API (일반/스트리밍 및 `previous_response_id` 대화 연결)
 
 ### 주요 특징
@@ -221,6 +225,26 @@ resp = client.chat.completions.create(
     messages=[{"role": "user", "content": "안녕하세요!"}],
 )
 print(resp.choices[0].message.content)
+```
+
+---
+
+## 내장 MCP 서버 (`adot mcp`)
+
+표준 **Model Context Protocol (MCP) stdio 서버**를 내장하고 있어, Claude Desktop · Cursor · Codex · Antigravity 같은 AI 에이전트에서 에이닷올 검색과 노트를 툴로 바로 호출할 수 있습니다.
+
+- 제공 툴: `adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show`
+
+MCP 클라이언트 설정 예시 (`mcp.json` / `claude_desktop_config.json`):
+```json
+{
+  "mcpServers": {
+    "adot-all": {
+      "command": "adot",
+      "args": ["mcp"]
+    }
+  }
+}
 ```
 
 ---

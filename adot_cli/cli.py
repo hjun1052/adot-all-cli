@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 import webbrowser
@@ -17,7 +18,8 @@ except ImportError:
     pass
 
 from . import __version__
-from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, ChatResult
+from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, ChatResult, get_default_config_dir
+from .mcp_server import run_mcp_server
 from .server import DEFAULT_HOST, DEFAULT_PORT, run_server
 from .service import (
     STDERR_LOG,
@@ -47,7 +49,97 @@ SUBCOMMANDS = {
     "serve",
     "service",
     "update",
+    "mcp",
+    "preset",
 }
+
+BUILTIN_PRESETS: Dict[str, str] = {
+    "sum": "핵심 내용을 빠짐없이 간결한 불릿 포인트 3~5개로 요약해줘.",
+    "ko": "자연스럽고 정확한 한국어로 번역해줘. 불필요한 설명 없이 번역문만 출력해줘.",
+    "en": "Translate into natural, idiomatic English. Output only the translation without extra commentary.",
+    "commit": "주어진 git diff를 분석해 Conventional Commits 형식(feat/fix/refactor/docs/chore)으로 간결한 커밋 메시지 1개만 제안해줘.",
+    "review": "시니어 엔지니어 관점에서 버그, 보안 이슈, 엣지 케이스, 개선점을 우선순위별로 코드 리뷰해줘.",
+    "explain": "이 코드 또는 개념이 어떻게 동작하는지 핵심 구조와 흐름 중심으로 알기 쉽게 설명해줘.",
+}
+
+_FILE_MENTION_RE = re.compile(r"(?<!\S)@([A-Za-z0-9_./\\~:-]+)")
+
+
+def load_presets(config_dir: Optional[Path] = None) -> Dict[str, str]:
+    presets = dict(BUILTIN_PRESETS)
+    p_file = (config_dir or get_default_config_dir()) / "presets.json"
+    if p_file.exists():
+        try:
+            custom = json.loads(p_file.read_text(encoding="utf-8"))
+            if isinstance(custom, dict):
+                for k, v in custom.items():
+                    if isinstance(k, str) and isinstance(v, str):
+                        presets[k] = v
+        except Exception:
+            pass
+    return presets
+
+
+def save_custom_preset(name: str, prompt: str, config_dir: Optional[Path] = None) -> Path:
+    p_file = (config_dir or get_default_config_dir()) / "presets.json"
+    p_file.parent.mkdir(parents=True, exist_ok=True)
+    custom: Dict[str, str] = {}
+    if p_file.exists():
+        try:
+            data = json.loads(p_file.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                custom = {str(k): str(v) for k, v in data.items()}
+        except Exception:
+            pass
+    custom[name] = prompt
+    p_file.write_text(json.dumps(custom, ensure_ascii=False, indent=2), encoding="utf-8")
+    return p_file
+
+
+def remove_custom_preset(name: str, config_dir: Optional[Path] = None) -> bool:
+    p_file = (config_dir or get_default_config_dir()) / "presets.json"
+    if not p_file.exists():
+        return False
+    try:
+        data = json.loads(p_file.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(data, dict) or name not in data:
+        return False
+    del data[name]
+    p_file.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    return True
+
+
+def expand_file_mentions(text: str, max_bytes_per_file: int = 128 * 1024) -> str:
+    """Expand inline @path/to/file mentions into fenced file content blocks when the file exists."""
+    attached_blocks: List[str] = []
+    seen: set[Path] = set()
+
+    def _replace(match: re.Match) -> str:
+        raw_path = match.group(1).rstrip(".,;:!?)")
+        candidate = Path(raw_path).expanduser()
+        if candidate.is_file():
+            resolved = candidate.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                try:
+                    raw = resolved.read_bytes()
+                    if b"\x00" in raw[:4096]:
+                        return match.group(0)
+                    content = raw[:max_bytes_per_file].decode("utf-8", errors="replace")
+                    if len(raw) > max_bytes_per_file:
+                        content += "\n... (truncated)"
+                    attached_blocks.append(f"### File: {raw_path}\n```\n{content}\n```")
+                except OSError:
+                    return match.group(0)
+            return raw_path
+        return match.group(0)
+
+    cleaned = _FILE_MENTION_RE.sub(_replace, text)
+    if not attached_blocks:
+        return text
+    return cleaned + "\n\n" + "\n\n".join(attached_blocks)
 
 
 _WIN_ANSI_ENABLED: Optional[bool] = None
@@ -575,6 +667,35 @@ def _handle_service(rest: List[str]) -> int:
     return 1
 
 
+def _handle_preset(rest: List[str]) -> int:
+    p = argparse.ArgumentParser(prog="adot preset", description="프롬프트 프리셋 관리 (-p / --preset)")
+    sub = p.add_subparsers(dest="preset_cmd")
+    sub.add_parser("list", help="사용 가능한 프리셋 목록")
+    p_add = sub.add_parser("add", help="커스텀 프리셋 등록/수정")
+    p_add.add_argument("name", help="프리셋 이름")
+    p_add.add_argument("prompt", nargs="+", help="시스템 지침 내용")
+    p_rm = sub.add_parser("remove", help="커스텀 프리셋 삭제")
+    p_rm.add_argument("name", help="삭제할 프리셋 이름")
+
+    ns = p.parse_args(rest or ["list"])
+    cmd = ns.preset_cmd or "list"
+    if cmd == "list":
+        presets = load_presets()
+        for k, v in presets.items():
+            tag = _c("[내장]", "2", sys.stdout) if k in BUILTIN_PRESETS else _c("[사용자]", "36", sys.stdout)
+            print(f"  {k:10s} {tag} {v}")
+        return 0
+    if cmd == "add":
+        path = save_custom_preset(ns.name, " ".join(ns.prompt))
+        print(f"프리셋 '{ns.name}' 저장 완료 ({path})")
+        return 0
+    if cmd == "remove":
+        ok = remove_custom_preset(ns.name)
+        print(f"프리셋 '{ns.name}' 삭제 완료" if ok else f"사용자 프리셋 '{ns.name}'을 찾을 수 없습니다.")
+        return 0 if ok else 1
+    return 1
+
+
 def _handle_update(rest: List[str]) -> int:
     p = argparse.ArgumentParser(
         prog="adot update",
@@ -870,6 +991,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-v", "--version", action="version", version=f"adot-cli {__version__}")
     parser.add_argument("-c", "--continue", dest="cont", action="store_true", help="직전 대화를 이어서 진행")
     parser.add_argument("-s", "--system", dest="system_prompt", help="시스템 지침 프롬프트 지정")
+    parser.add_argument("-p", "--preset", dest="preset", help="프롬프트 프리셋 사용 (adot preset list로 확인)")
     parser.add_argument("--conv", dest="conv_id", help="사용할 대화 ID 지정")
     parser.add_argument(
         "-f",
@@ -971,6 +1093,13 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
             return _handle_service(rest)
         if sub == "update":
             return _handle_update(rest)
+        if sub == "preset":
+            return _handle_preset(rest)
+        if sub == "mcp":
+            p = argparse.ArgumentParser(prog="adot mcp", description="MCP(Model Context Protocol) stdio 서버 실행")
+            p.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
+            ns = p.parse_args(rest)
+            return run_mcp_server(base_url=ns.base_url)
         if sub == "serve":
             p = argparse.ArgumentParser(
                 prog="adot serve",
@@ -1037,6 +1166,21 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
     attachments = [Path(p) for p in ns.attachments]
     save_dir = Path(ns.save_images_dir) if ns.save_images_dir else None
 
+    system_prompt = ns.system_prompt
+    if ns.preset:
+        presets = load_presets()
+        if ns.preset not in presets:
+            print(
+                f"알 수 없는 프리셋: '{ns.preset}' (`adot preset list`로 목록을 확인하세요)",
+                file=sys.stderr,
+            )
+            return 1
+        preset_text = presets[ns.preset]
+        system_prompt = f"{preset_text}\n\n{system_prompt}" if system_prompt else preset_text
+
+    if prompt_arg:
+        prompt_arg = expand_file_mentions(prompt_arg)
+
     if prompt_arg and stdin_text:
         full_prompt = f"{prompt_arg}\n\n{stdin_text}"
     elif prompt_arg:
@@ -1052,11 +1196,11 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
             agent_id=ns.agent,
             show_progress=not ns.no_progress,
             save_images_dir=save_dir,
-            system_prompt=ns.system_prompt,
+            system_prompt=system_prompt,
         )
 
-    if ns.system_prompt and full_prompt:
-        full_prompt = f"[시스템 지침]\n{ns.system_prompt}\n\n[질문]\n{full_prompt}"
+    if system_prompt and full_prompt:
+        full_prompt = f"[시스템 지침]\n{system_prompt}\n\n[질문]\n{full_prompt}"
 
     try:
         res = _run_turn(

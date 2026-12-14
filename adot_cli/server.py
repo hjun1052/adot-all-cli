@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -37,6 +37,8 @@ AVAILABLE_MODELS: List[Dict[str, Any]] = [
 ]
 
 _DATA_URI_RE = re.compile(r"^data:([^;,]+)?;base64,(.+)$", re.DOTALL)
+_TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```\s*$", re.DOTALL | re.IGNORECASE)
 _MIME_EXT_MAP: Dict[str, str] = {
     "image/jpeg": ".jpg",
     "image/jpg": ".jpg",
@@ -276,6 +278,97 @@ def resolve_agent_id(model: Optional[str], default_agent_id: str = DEFAULT_AGENT
     return MODEL_TO_AGENT.get(model.strip(), default_agent_id)
 
 
+def format_tools_instruction(tools: List[Dict[str, Any]], tool_choice: Any = "auto") -> str:
+    """Build a compact system instruction enabling OpenAI tool calling."""
+    if not tools or tool_choice == "none":
+        return ""
+    specs: List[str] = []
+    for t in tools:
+        if not isinstance(t, dict):
+            continue
+        fn = t.get("function") if t.get("type") == "function" else t
+        if not isinstance(fn, dict) or not fn.get("name"):
+            continue
+        spec = {
+            "name": fn["name"],
+            "description": fn.get("description", ""),
+            "parameters": fn.get("parameters", {"type": "object", "properties": {}}),
+        }
+        specs.append(json.dumps(spec, ensure_ascii=False))
+    if not specs:
+        return ""
+
+    forced_note = ""
+    if tool_choice == "required":
+        forced_note = "반드시 위 도구 중 하나 이상을 호출해야 합니다."
+    elif isinstance(tool_choice, dict):
+        fn_name = ((tool_choice.get("function") or {}).get("name")) or tool_choice.get("name")
+        if fn_name:
+            forced_note = f'반드시 "{fn_name}" 도구를 호출해야 합니다.'
+
+    return (
+        "[사용 가능한 도구]\n"
+        + "\n".join(f"- {s}" for s in specs)
+        + "\n\n도구를 호출해야 할 때는 다른 설명 없이 반드시 아래 형식으로만 출력하세요:\n"
+        '<tool_call>{"name": "도구이름", "arguments": {...}}</tool_call>\n'
+        + (f"{forced_note}\n" if forced_note else "도구가 필요 없다면 일반 텍스트로 답하세요.")
+    )
+
+
+def format_response_format_instruction(response_format: Any) -> Tuple[str, bool]:
+    """Return (instruction_text, is_json_mode) for OpenAI response_format."""
+    if not isinstance(response_format, dict):
+        return "", False
+    rtype = str(response_format.get("type") or "")
+    if rtype == "json_object":
+        return "[출력 형식]\n반드시 유효한 JSON 객체 하나만 출력하세요. 마크다운 코드블록(```)이나 부가 설명을 넣지 마세요.", True
+    if rtype == "json_schema":
+        schema = (response_format.get("json_schema") or {}).get("schema")
+        schema_str = json.dumps(schema, ensure_ascii=False) if schema else "{}"
+        return (
+            f"[출력 형식]\n반드시 다음 JSON 스키마를 따르는 유효한 JSON만 출력하세요 (코드블록 금지):\n{schema_str}",
+            True,
+        )
+    return "", False
+
+
+def parse_tool_calls(text: str) -> Tuple[List[Dict[str, Any]], str]:
+    """Parse <tool_call>{...}</tool_call> blocks into OpenAI tool_calls list."""
+    calls: List[Dict[str, Any]] = []
+    for match in _TOOL_CALL_RE.finditer(text):
+        try:
+            obj = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict) or not obj.get("name"):
+            continue
+        args = obj.get("arguments", {})
+        args_str = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+        calls.append(
+            {
+                "id": f"call_{uuid.uuid4().hex[:20]}",
+                "type": "function",
+                "function": {
+                    "name": str(obj["name"]),
+                    "arguments": args_str,
+                },
+            }
+        )
+    if not calls:
+        return [], text
+    remaining = _TOOL_CALL_RE.sub("", text).strip()
+    return calls, remaining
+
+
+def clean_json_output(text: str) -> str:
+    """Strip markdown ```json ... ``` fences when response_format requests JSON."""
+    stripped = text.strip()
+    m = _CODE_FENCE_RE.match(stripped)
+    if m:
+        return m.group(1).strip()
+    return stripped
+
+
 def _estimate_tokens(text: str) -> int:
     return max(1, len(text) // 3) if text else 0
 
@@ -305,6 +398,24 @@ class OpenAICompatServer(ThreadingHTTPServer):
             else AdotClient(base_url=self.adot_base_url, config_dir=self.adot_config_dir)
         )
         self.session_store = ConversationSessionStore()
+        self.started_at = time.time()
+        self._stats_lock = threading.Lock()
+        self.request_logs: deque[Dict[str, Any]] = deque(maxlen=50)
+        self.total_requests = 0
+
+    def record_request_log(self, method: str, path: str, model: str, status: int, latency_ms: int) -> None:
+        with self._stats_lock:
+            self.total_requests += 1
+            self.request_logs.appendleft(
+                {
+                    "time": time.strftime("%H:%M:%S"),
+                    "method": method,
+                    "path": path,
+                    "model": model,
+                    "status": status,
+                    "latency_ms": latency_ms,
+                }
+            )
 
     def make_client(self) -> AdotClient:
         if self._client_factory is not None:
@@ -435,6 +546,35 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"status": "ok"})
             return
 
+        if path in ("/", "/ui"):
+            html = _DASHBOARD_HTML.encode("utf-8")
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+            return
+
+        if path == "/api/stats":
+            srv: OpenAICompatServer = self.server  # type: ignore[assignment]
+            me = (srv.make_client()._me_cache or {})
+            with srv._stats_lock:
+                logs = list(srv.request_logs)
+                total = srv.total_requests
+            self._send_json(
+                200,
+                {
+                    "uptime_seconds": int(time.time() - srv.started_at),
+                    "total_requests": total,
+                    "authenticated": bool(me.get("authenticated")),
+                    "anonymous": bool(me.get("anonymous")),
+                    "auth_required": bool(srv.api_key),
+                    "recent_logs": logs,
+                },
+            )
+            return
+
         if not self._check_auth():
             return
 
@@ -484,6 +624,13 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         stream_opts = body.get("stream_options") if isinstance(body.get("stream_options"), dict) else {}
         include_usage = bool(stream_opts.get("include_usage", False))
         user_key = str(body.get("user") or "default")
+        tools = body.get("tools") if isinstance(body.get("tools"), list) else []
+        tool_choice = body.get("tool_choice", "auto")
+        response_format = body.get("response_format")
+
+        tools_instr = format_tools_instruction(tools, tool_choice)
+        fmt_instr, json_mode = format_response_format_instruction(response_format)
+        use_tools = bool(tools_instr)
 
         explicit_conv_id = (
             self.headers.get("X-Adot-Conversation-Id")
@@ -519,9 +666,14 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            extra_sys = "\n\n".join(x for x in (tools_instr, fmt_instr) if x)
+            if extra_sys:
+                prompt = f"{extra_sys}\n\n{prompt}"
+
             completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
             created = int(time.time())
             client = srv.make_client()
+            t0 = time.monotonic()
 
             if stream:
                 self._handle_streaming_chat(
@@ -537,6 +689,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                     completion_id=completion_id,
                     created=created,
                     include_usage=include_usage,
+                    use_tools=use_tools,
+                    json_mode=json_mode,
                 )
             else:
                 self._handle_non_streaming_chat(
@@ -551,7 +705,10 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                     req_model=req_model,
                     completion_id=completion_id,
                     created=created,
+                    use_tools=use_tools,
+                    json_mode=json_mode,
                 )
+            srv.record_request_log("POST", path, req_model, 200, int((time.monotonic() - t0) * 1000))
 
     # ------------------------------------------------------------------
     # Chat completion implementations
@@ -570,6 +727,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         req_model: str,
         completion_id: str,
         created: int,
+        use_tools: bool = False,
+        json_mode: bool = False,
     ) -> None:
         srv: OpenAICompatServer = self.server  # type: ignore[assignment]
         try:
@@ -605,10 +764,23 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             return
 
         text = _append_extras_text(result.text, result.sources, result.images)
+        tool_calls: List[Dict[str, Any]] = []
+        if use_tools:
+            tool_calls, text = parse_tool_calls(text)
+        if json_mode and not tool_calls:
+            text = clean_json_output(text)
+
         srv.session_store.remember(agent_id, user_key, messages, text, result.conversation_id)
 
         prompt_tokens = _estimate_tokens(prompt)
-        completion_tokens = _estimate_tokens(text)
+        completion_tokens = _estimate_tokens(result.text)
+
+        msg_obj: Dict[str, Any] = {
+            "role": "assistant",
+            "content": text if (text or not tool_calls) else None,
+        }
+        if tool_calls:
+            msg_obj["tool_calls"] = tool_calls
 
         payload = {
             "id": completion_id,
@@ -618,11 +790,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             "choices": [
                 {
                     "index": 0,
-                    "message": {
-                        "role": "assistant",
-                        "content": text,
-                    },
-                    "finish_reason": "stop",
+                    "message": msg_obj,
+                    "finish_reason": "tool_calls" if tool_calls else "stop",
                 }
             ],
             "usage": {
@@ -651,6 +820,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         completion_id: str,
         created: int,
         include_usage: bool = False,
+        use_tools: bool = False,
+        json_mode: bool = False,
     ) -> None:
         srv: OpenAICompatServer = self.server  # type: ignore[assignment]
         # Validate auth/upload preconditions before sending 200 SSE headers
@@ -708,8 +879,12 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         try:
             _write_sse(_make_chunk({"role": "assistant", "content": ""}))
 
+            # Buffer deltas when tool calling or json_mode needs post-processing
+            buffer_mode = use_tools or json_mode
+
             def on_delta(chunk: str) -> None:
-                _write_sse(_make_chunk({"content": chunk}))
+                if not buffer_mode:
+                    _write_sse(_make_chunk({"content": chunk}))
 
             try:
                 result = client.chat(
@@ -732,14 +907,42 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 else:
                     raise
 
-            extras = _append_extras_text("", result.sources, result.images)
-            if extras:
-                _write_sse(_make_chunk({"content": extras}))
-
             full_text = _append_extras_text(result.text, result.sources, result.images)
+            finish_reason = "stop"
+
+            if buffer_mode:
+                tool_calls: List[Dict[str, Any]] = []
+                if use_tools:
+                    tool_calls, full_text = parse_tool_calls(full_text)
+                if json_mode and not tool_calls:
+                    full_text = clean_json_output(full_text)
+                if tool_calls:
+                    finish_reason = "tool_calls"
+                    for idx, tc in enumerate(tool_calls):
+                        _write_sse(
+                            _make_chunk(
+                                {
+                                    "tool_calls": [
+                                        {
+                                            "index": idx,
+                                            "id": tc["id"],
+                                            "type": "function",
+                                            "function": tc["function"],
+                                        }
+                                    ]
+                                }
+                            )
+                        )
+                elif full_text:
+                    _write_sse(_make_chunk({"content": full_text}))
+            else:
+                extras = _append_extras_text("", result.sources, result.images)
+                if extras:
+                    _write_sse(_make_chunk({"content": extras}))
+
             srv.session_store.remember(agent_id, user_key, messages, full_text, result.conversation_id)
 
-            _write_sse(_make_chunk({}, finish_reason="stop"))
+            _write_sse(_make_chunk({}, finish_reason=finish_reason))
             if include_usage:
                 pt = _estimate_tokens(prompt)
                 ct = _estimate_tokens(full_text)
@@ -1059,6 +1262,7 @@ def run_server(
         pass
 
     print(f"에이닷올 OpenAI 호환 서버 실행 중: http://{host}:{port}/v1", flush=True)
+    print(f"  - 대시보드   : http://{host}:{port}/ui", flush=True)
     print(f"  - 세션 상태  : {sess_label}", flush=True)
     print(f"  - 모델 목록  : GET  http://{host}:{port}/v1/models", flush=True)
     print(f"  - 채팅 완성  : POST http://{host}:{port}/v1/chat/completions (stream/파일/자동세션 지원)", flush=True)
@@ -1072,3 +1276,111 @@ def run_server(
     finally:
         server.server_close()
     return 0
+
+
+_DASHBOARD_HTML = """<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>adot-all-cli · Local OpenAI Gateway</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d1117; --card:#161b22; --bd:#30363d; --fg:#e6edf3; --muted:#8b949e; --acc:#58a6ff; --ok:#3fb950; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; background:var(--bg); color:var(--fg); padding:24px; max-width:960px; margin-inline:auto; }
+  h1 { margin:0 0 6px; font-size:22px; }
+  .sub { color:var(--muted); margin:0 0 20px; font-size:14px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:14px 16px; }
+  .k { font-size:12px; color:var(--muted); margin-bottom:4px; }
+  .v { font-size:18px; font-weight:600; }
+  .ok { color:var(--ok); }
+  .chat-box { display:flex; flex-direction:column; gap:10px; margin-bottom:20px; }
+  #log { min-height:140px; max-height:320px; overflow:auto; white-space:pre-wrap; font-size:14px; line-height:1.55; padding:12px; background:#0b0f14; border:1px solid var(--bd); border-radius:8px; }
+  .row { display:flex; gap:8px; }
+  input { flex:1; background:#0b0f14; color:var(--fg); border:1px solid var(--bd); border-radius:8px; padding:10px 12px; font-size:14px; }
+  button { background:var(--acc); color:#04101f; border:none; border-radius:8px; padding:10px 16px; font-weight:600; cursor:pointer; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--bd); }
+  th { color:var(--muted); font-weight:500; }
+</style>
+</head>
+<body>
+  <h1>adot-all-cli Local Gateway</h1>
+  <p class="sub">OpenAI-compatible endpoint: <code>/v1/chat/completions</code> · <code>/v1/responses</code> · <code>/v1/models</code></p>
+  <div class="grid">
+    <div class="card"><div class="k">상태</div><div class="v ok" id="st">실행 중</div></div>
+    <div class="card"><div class="k">세션</div><div class="v" id="sess">-</div></div>
+    <div class="card"><div class="k">누적 요청</div><div class="v" id="cnt">0</div></div>
+    <div class="card"><div class="k">가동 시간</div><div class="v" id="up">0s</div></div>
+  </div>
+  <div class="card chat-box">
+    <div class="k">빠른 테스트 채팅 (/v1/chat/completions stream)</div>
+    <div id="log">메시지를 입력해 로컬 게이트웨이를 테스트해 보세요.</div>
+    <div class="row">
+      <input id="inp" placeholder="에이닷올에게 물어보기..." />
+      <button id="send">전송</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="k" style="margin-bottom:8px">최근 요청 로그</div>
+    <table><thead><tr><th>시각</th><th>메서드</th><th>경로</th><th>모델</th><th>상태</th><th>지연</th></tr></thead><tbody id="reqs"></tbody></table>
+  </div>
+<script>
+const logEl = document.getElementById('log');
+const inp = document.getElementById('inp');
+const msgs = [];
+async function refreshStats() {
+  try {
+    const r = await fetch('/api/stats');
+    const d = await r.json();
+    document.getElementById('sess').textContent = d.authenticated ? '로그인 세션' : (d.anonymous ? '익명 세션' : '대기');
+    document.getElementById('cnt').textContent = d.total_requests;
+    document.getElementById('up').textContent = d.uptime_seconds + 's';
+    document.getElementById('reqs').innerHTML = (d.recent_logs || []).map(x =>
+      `<tr><td>${x.time}</td><td>${x.method}</td><td>${x.path}</td><td>${x.model}</td><td>${x.status}</td><td>${x.latency_ms}ms</td></tr>`
+    ).join('') || '<tr><td colspan="6" style="color:#8b949e">아직 요청이 없습니다.</td></tr>';
+  } catch {}
+}
+async function send() {
+  const text = inp.value.trim();
+  if (!text) return;
+  inp.value = '';
+  msgs.push({role:'user', content:text});
+  logEl.textContent = (msgs.length === 1 ? '' : logEl.textContent + '\\n\\n') + '나: ' + text + '\\n에이닷올: ';
+  let acc = '';
+  const resp = await fetch('/v1/chat/completions', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({model:'adot-all', stream:true, messages:msgs})
+  });
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream:true});
+    for (const line of buf.split('\\n')) {
+      if (!line.startsWith('data: ')) continue;
+      const raw = line.slice(6).trim();
+      if (raw === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(raw);
+        const delta = chunk.choices?.[0]?.delta?.content || '';
+        if (delta) { acc += delta; logEl.textContent += delta; logEl.scrollTop = logEl.scrollHeight; }
+      } catch {}
+    }
+    buf = buf.slice(buf.lastIndexOf('\\n') + 1);
+  }
+  msgs.push({role:'assistant', content:acc});
+  refreshStats();
+}
+document.getElementById('send').onclick = send;
+inp.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+refreshStats();
+setInterval(refreshStats, 4000);
+</script>
+</body>
+</html>
+"""
+
