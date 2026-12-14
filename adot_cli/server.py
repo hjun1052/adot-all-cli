@@ -474,6 +474,47 @@ _REFUSAL_MARKERS = (
 )
 
 
+def _has_unclosed_code_fence(text: str) -> bool:
+    """Return True if a markdown fenced code block (```) was opened but truncated before closing."""
+    fence_count = sum(1 for ln in text.splitlines() if ln.lstrip().startswith("```"))
+    return fence_count % 2 == 1
+
+
+def _stitch_continuation(prefix: str, continuation: str) -> str:
+    """Stitch a continued code response onto a truncated prefix, stripping reopened fences and overlap lines."""
+    cont = continuation.lstrip("\r\n")
+    if not cont.strip():
+        return prefix
+
+    # If continuation reopened a ```lang fence (optionally after a 1-line preamble), drop up to that opening fence
+    cont_lines = cont.splitlines()
+    for i, ln in enumerate(cont_lines[:4]):
+        if ln.lstrip().startswith("```"):
+            # Only strip if it looks like an opening fence (not a lone closing ``` at line 0)
+            if i > 0 or len(ln.strip()) > 3 or len(cont_lines) > 1:
+                if ln.strip() == "```" and i == 0 and len(cont_lines) == 1:
+                    break
+                cont_lines = cont_lines[i + 1 :]
+                break
+
+    # Trim leading overlap lines matching the tail of prefix (1 to 4 lines)
+    prefix_lines = prefix.splitlines()
+    max_overlap = min(4, len(prefix_lines), len(cont_lines))
+    overlap = 0
+    for k in range(max_overlap, 0, -1):
+        if [x.rstrip() for x in prefix_lines[-k:]] == [x.rstrip() for x in cont_lines[:k]]:
+            overlap = k
+            break
+    if overlap:
+        cont_lines = cont_lines[overlap:]
+
+    stitched_tail = "\n".join(cont_lines)
+    if not stitched_tail:
+        return prefix
+    sep = "" if (prefix.endswith("\n") or stitched_tail.startswith("\n")) else "\n"
+    return prefix + sep + stitched_tail
+
+
 def _dedupe_repetition(text: str) -> str:
     """Collapse runaway sentence repetition loops from upstream B2C models."""
     if len(text) < 240 or "```" in text:
@@ -1181,6 +1222,32 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
     # Chat completion implementations
     # ------------------------------------------------------------------
 
+    def _auto_continue_if_truncated(
+        self,
+        client: AdotClient,
+        text: str,
+        conversation_id: str,
+        agent_id: str,
+        max_continuations: int = 2,
+    ) -> str:
+        """Auto-continue truncated markdown code fences on the same conversation_id."""
+        cur = text
+        for _ in range(max_continuations):
+            if not _has_unclosed_code_fence(cur):
+                break
+            try:
+                cont = client.chat(
+                    text="continue\n(설명 없이 방금 끊긴 바로 다음 줄부터 나머지 코드만 이어서 끝까지 출력하고 ```로 닫아주세요.)",
+                    conversation_id=conversation_id,
+                    agent_id=agent_id,
+                )
+            except Exception:
+                break
+            if not cont.text or _is_capability_refusal(cont.text):
+                break
+            cur = _stitch_continuation(cur, cont.text)
+        return cur
+
     def _resolve_tool_response(
         self,
         client: AdotClient,
@@ -1192,7 +1259,9 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         user_hint: str,
         messages: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[List[Dict[str, Any]], str]:
-        """Parse tool calls with 1x silent repair retry on B2C capability refusal or forced tool_choice."""
+        """Parse tool calls with auto-continue stitching and 1x silent repair retry on refusal."""
+        if _has_unclosed_code_fence(text):
+            text = self._auto_continue_if_truncated(client, text, conversation_id, agent_id)
         prior_files = _extract_read_files_from_messages(messages)
 
         already_called: set = set()

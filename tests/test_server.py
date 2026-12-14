@@ -536,6 +536,66 @@ class TestOpenAICompatServer(unittest.TestCase):
         deduped = _dedupe_repetition(loop_text)
         self.assertLess(len(deduped), len(loop_text) // 3)
 
+    def test_auto_continue_stiches_truncated_code_and_synthesizes_write(self) -> None:
+        from adot_cli.server import _has_unclosed_code_fence, _stitch_continuation
+
+        part1 = "**app.py**\n```python\ndef add(a, b):\n    return a + b\n\ndef mul(a, b):"
+        part2 = "이어서 작성할게요.\n```python\ndef mul(a, b):\n    return a * b\n```"
+
+        self.assertTrue(_has_unclosed_code_fence(part1))
+        stitched = _stitch_continuation(part1, part2)
+        self.assertFalse(_has_unclosed_code_fence(stitched))
+        # Overlap line 'def mul(a, b):' must appear only once!
+        self.assertEqual(stitched.count("def mul(a, b):"), 1)
+        self.assertIn("return a * b", stitched)
+
+        # End-to-end via OpenAICompatServer: Turn 1 truncated -> automatic continue -> valid write tool_call
+        calls = {"n": 0}
+
+        def truncated_then_continue(text, conversation_id=None, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return ChatResult(dialog_id="d1", conversation_id="conv-cont-1", text=part1, ended="done")
+            return ChatResult(dialog_id="d2", conversation_id="conv-cont-1", text=part2, ended="done")
+
+        self.fake_client.chat.side_effect = truncated_then_continue
+        body = {
+            "model": "adot-all",
+            "messages": [{"role": "user", "content": "app.py 만들어줘"}],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "write",
+                        "description": "Write file",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                            "required": ["path", "content"],
+                        },
+                    },
+                }
+            ],
+        }
+        req = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read())
+
+        self.assertEqual(calls["n"], 2)
+        choice = data["choices"][0]
+        self.assertEqual(choice["finish_reason"], "tool_calls")
+        tc = choice["message"]["tool_calls"][0]
+        self.assertEqual(tc["function"]["name"], "write")
+        args = json.loads(tc["function"]["arguments"])
+        self.assertEqual(args["path"], "app.py")
+        compile(args["content"], "app.py", "exec")
+        self.assertEqual(args["content"].count("def mul(a, b):"), 1)
+
     def test_harness_raw_json_tool_call_fallback(self) -> None:
         from adot_cli.server import parse_tool_calls
 
