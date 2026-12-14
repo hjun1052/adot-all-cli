@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .client import AdotClient, USER_AGENT
 
-DEFAULT_GITHUB_REPO = "hjun1052/adot-cli"
+DEFAULT_GITHUB_REPO = "hjun1052/adot-all-cli"
 DEFAULT_BRANCH = "main"
 UPDATE_CHECK_INTERVAL_SECONDS = 86400  # 24 hours
 

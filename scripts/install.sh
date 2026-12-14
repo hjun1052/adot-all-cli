@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="${ADOT_GITHUB_REPO:-hjun1052/adot-cli}"
+REPO="${ADOT_GITHUB_REPO:-hjun1052/adot-all-cli}"
 BRANCH="${ADOT_BRANCH:-main}"
 INSTALL_DIR="${ADOT_INSTALL_DIR:-$HOME/.local/share/adot-cli}"
 BIN_DIR="${ADOT_BIN_DIR:-$HOME/.local/bin}"

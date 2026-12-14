@@ -583,7 +583,7 @@ def _handle_update(rest: List[str]) -> int:
     p.add_argument("--check", action="store_true", help="업데이트 여부만 확인 (적용 안 함)")
     p.add_argument("--force", action="store_true", help="로컬 변경 무시하고 원격 브랜치로 강제 동기화")
     p.add_argument("--branch", default=DEFAULT_BRANCH, help=f"대상 브랜치 (기본값: {DEFAULT_BRANCH})")
-    p.add_argument("--repo", default=None, help="GitHub 저장소 (예: hjun1052/adot-cli)")
+    p.add_argument("--repo", default=None, help="GitHub 저장소 (예: hjun1052/adot-all-cli)")
     ns = p.parse_args(rest)
 
     if ns.check:

@@ -1,7 +1,7 @@
 ﻿#Requires -Version 5.1
 $ErrorActionPreference = "Stop"
 
-$Repo = if ($env:ADOT_GITHUB_REPO) { $env:ADOT_GITHUB_REPO } else { "hjun1052/adot-cli" }
+$Repo = if ($env:ADOT_GITHUB_REPO) { $env:ADOT_GITHUB_REPO } else { "hjun1052/adot-all-cli" }
 $Branch = if ($env:ADOT_BRANCH) { $env:ADOT_BRANCH } else { "main" }
 $InstallDir = if ($env:ADOT_INSTALL_DIR) { $env:ADOT_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "adot-cli" }
 
