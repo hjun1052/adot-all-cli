@@ -276,8 +276,13 @@ def build_prompt_from_messages(
                 break
         if trailing_tools:
             trailing_tools.reverse()
-            joined = "\n".join(f"- {t}" for t in trailing_tools)
-            return f"[도구 실행 결과]\n{joined}\n\n다음 액션이 필요하면 <tool_call> 형식으로 출력하고, 모든 검증이 끝났으면 최종 결과만 간결하게 답하세요."
+            joined = "\n".join(f"---\n{t}" for t in trailing_tools)
+            return (
+                f"[외부 프로그램이 읽어온 파일 및 테스트 실행 결과]\n{joined}\n\n"
+                "위 결과를 바탕으로:\n"
+                "- 오류가 있거나 수정이 필요하면 수정된 파일의 **파일명**과 전체 코드를 마크다운 코드블록(```)으로 작성하고, 필요하면 검증용 ```bash 명령도 함께 적어주세요.\n"
+                "- 모든 테스트가 통과해 작업이 완료되었으면 코드블록 없이 최종 요약만 간결하게 답하세요."
+            )
         for role, text in reversed(normalized):
             if role == "user":
                 return text
@@ -399,15 +404,23 @@ _FILENAME_HINT_RE = re.compile(
     r"(?:###\s*FILE:\s*|파일명?\s*[:：]\s*|\*\*|`|\b)([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|swift|java|c|cpp|h|sh|rb|json|yaml|yml|toml|md|html|css|sql|txt))(?=\*\*|`|\s|$|[,.:;)'\"\]])"
 )
 _WRITE_TOOL_NAMES = {"write", "write_file", "create_file", "save_file", "write_to_file"}
+_READ_TOOL_NAMES = {"read", "read_file", "view_file", "get_file", "cat"}
 _BASH_TOOL_NAMES = {"bash", "shell", "run_command", "exec", "execute", "terminal"}
+_BACKTICK_CMD_RE = re.compile(r"`([^`\n]{3,120})`")
 _REFUSAL_MARKERS = (
     "로컬 파일",
     "직접 접근",
+    "직접 열어",
+    "파일을 직접",
+    "고칠 수는 없",
     "파일을 생성할 수 없",
     "파일을 수정할 수 없",
     "파일을 작성할 수 없",
     "직접 실행할 수 없",
     "명령을 실행할 수 없",
+    "명령을 실행하는 건",
+    "다루는 기능이 아니",
+    "대신해 드릴 수 없",
     "시스템에 접근할 수 없",
     "cannot access local",
     "cannot directly modify",
@@ -504,16 +517,59 @@ def _synthesize_write_tool_call(
         for m in blocks:
             lang = (m.group(1) or "").strip().lower()
             if lang in ("bash", "sh", "shell", "zsh", "console"):
-                lines = [
-                    ln.lstrip("$ ").strip()
-                    for ln in m.group(2).splitlines()
-                    if ln.strip() and not ln.strip().startswith("#")
-                ]
-                cmd = " && ".join(lines).strip()
+                raw_lines = m.group(2).splitlines()
+                has_heredoc = any("<<" in ln for ln in raw_lines)
+                if has_heredoc:
+                    cmd = "\n".join(raw_lines).strip()
+                else:
+                    lines = [
+                        ln.lstrip("$ ").strip()
+                        for ln in raw_lines
+                        if ln.strip() and not ln.strip().startswith("#")
+                    ]
+                    cmd = "\n".join(lines).strip()
                 if cmd:
                     synthesized.append(_make_tool_call(bash_tool_name, {cmd_key: cmd}))
                     break
     return synthesized
+
+
+def _synthesize_inspection_calls(
+    tool_map: Dict[str, Dict[str, Any]],
+    user_hint: str,
+    already_called: Optional[set] = None,
+) -> List[Dict[str, Any]]:
+    """When B2C refuses to access local files, synthesize unexecuted read/bash calls from explicit user mentions."""
+    calls: List[Dict[str, Any]] = []
+    if not user_hint:
+        return calls
+    done = already_called or set()
+
+    read_tool_name = next((n for n in tool_map if n.lower() in _READ_TOOL_NAMES), None)
+    if read_tool_name:
+        rfn = tool_map[read_tool_name]
+        rparams = rfn.get("parameters") if isinstance(rfn.get("parameters"), dict) else {}
+        rprops = rparams.get("properties") if isinstance(rparams.get("properties"), dict) else {}
+        path_key = next((k for k in rprops if k.lower() in ("path", "file_path", "filepath", "filename", "file")), "path")
+        seen: set = set()
+        for fname in _FILENAME_HINT_RE.findall(user_hint):
+            if fname not in seen and (read_tool_name, fname) not in done:
+                seen.add(fname)
+                calls.append(_make_tool_call(read_tool_name, {path_key: fname}))
+
+    bash_tool_name = next((n for n in tool_map if n.lower() in _BASH_TOOL_NAMES), None)
+    if bash_tool_name and not calls:
+        bfn = tool_map[bash_tool_name]
+        bparams = bfn.get("parameters") if isinstance(bfn.get("parameters"), dict) else {}
+        bprops = bparams.get("properties") if isinstance(bparams.get("properties"), dict) else {}
+        cmd_key = next((k for k in bprops if k.lower() in ("command", "cmd", "script")), "command")
+        cmd_prefixes = ("python", "pytest", "npm", "pnpm", "bun", "cargo", "go ", "make", "swift", "node", "bash", "sh ", "ls", "git ")
+        for cand in _BACKTICK_CMD_RE.findall(user_hint):
+            c = cand.strip()
+            if c.lower().startswith(cmd_prefixes) and (bash_tool_name, c) not in done:
+                calls.append(_make_tool_call(bash_tool_name, {cmd_key: c}))
+                break
+    return calls
 
 
 def parse_tool_calls(
@@ -947,6 +1003,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         tools: Optional[List[Dict[str, Any]]],
         tool_choice: Any,
         user_hint: str,
+        messages: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[List[Dict[str, Any]], str]:
         """Parse tool calls with 1x silent repair retry on B2C capability refusal or forced tool_choice."""
         tool_calls, remaining = parse_tool_calls(text, tools=tools, user_hint=user_hint)
@@ -954,7 +1011,36 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             return tool_calls, remaining
 
         forced = tool_choice == "required" or isinstance(tool_choice, dict)
-        if not (forced or _is_capability_refusal(text)):
+        is_refusal = _is_capability_refusal(text)
+
+        already_called: set = set()
+        last_tool_failed = False
+        for m in messages or []:
+            if isinstance(m, dict) and isinstance(m.get("tool_calls"), list):
+                for tc in m["tool_calls"]:
+                    fn = tc.get("function") if isinstance(tc, dict) and isinstance(tc.get("function"), dict) else {}
+                    name = str(fn.get("name") or "")
+                    try:
+                        args = json.loads(str(fn.get("arguments") or "{}"))
+                    except Exception:
+                        args = {}
+                    val = args.get("path") or args.get("file_path") or args.get("command") or args.get("cmd")
+                    if name and val:
+                        already_called.add((name, str(val)))
+        if messages:
+            last_m = messages[-1]
+            if isinstance(last_m, dict) and str(last_m.get("role") or "").lower() == "tool":
+                last_txt = _extract_message_text(last_m.get("content"))
+                if any(tok in last_txt for tok in ("FAILED", "Traceback", "Error:", "exit=1", "exit=2", "AssertionError")):
+                    last_tool_failed = True
+
+        # If model refused OR stopped with prose after a failing test without reading the mentioned files yet, fetch them
+        if is_refusal or last_tool_failed:
+            insp = _synthesize_inspection_calls(_extract_tool_map(tools), user_hint, already_called=already_called)
+            if insp:
+                return insp, ""
+
+        if not (forced or is_refusal):
             return [], text
 
         repair_prompt = (
@@ -1040,6 +1126,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 tools=tools,
                 tool_choice=tool_choice,
                 user_hint=user_hint,
+                messages=messages,
             )
         if json_mode and not tool_calls:
             text = clean_json_output(text)
@@ -1207,6 +1294,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                         tools=tools,
                         tool_choice=tool_choice,
                         user_hint=user_hint,
+                        messages=messages,
                     )
                 if json_mode and not tool_calls:
                     full_text = clean_json_output(full_text)
