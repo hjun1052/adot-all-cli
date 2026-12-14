@@ -351,6 +351,42 @@ class TestOpenAICompatServer(unittest.TestCase):
         self.assertIn("def add(a, b):", args["content"])
         self.assertEqual(rem, "")
 
+    def test_harness_bold_multi_file_and_bash_synthesis(self) -> None:
+        from adot_cli.server import parse_tool_calls
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "write",
+                    "description": "Write file",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+                    },
+                },
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "bash",
+                    "description": "Run shell command",
+                    "parameters": {"type": "object", "properties": {"command": {"type": "string"}}},
+                },
+            },
+        ]
+        reply = (
+            "**calc.py**\n```python\ndef add(a, b):\n    return a + b\n```\n\n"
+            "**test_calc.py**\n```python\nimport unittest\n```\n\n"
+            "```bash\n$ python3 -m unittest -v\n```\n"
+        )
+        tcs, rem = parse_tool_calls(reply, tools=tools)
+        self.assertEqual([tc["function"]["name"] for tc in tcs], ["write", "write", "bash"])
+        self.assertEqual(json.loads(tcs[0]["function"]["arguments"])["path"], "calc.py")
+        self.assertEqual(json.loads(tcs[1]["function"]["arguments"])["path"], "test_calc.py")
+        self.assertEqual(json.loads(tcs[2]["function"]["arguments"])["command"], "python3 -m unittest -v")
+        self.assertEqual(rem, "")
+
     def test_harness_raw_json_tool_call_fallback(self) -> None:
         from adot_cli.server import parse_tool_calls
 

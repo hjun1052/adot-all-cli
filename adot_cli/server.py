@@ -145,6 +145,21 @@ def extract_attachments_to_dir(
     return paths
 
 
+def _serialize_tool_calls_marker(tool_calls: Any) -> str:
+    if not isinstance(tool_calls, list) or not tool_calls:
+        return ""
+    parts: List[str] = []
+    for tc in tool_calls:
+        if not isinstance(tc, dict):
+            continue
+        fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+        name = str(fn.get("name") or "")
+        args = str(fn.get("arguments") or "")
+        if name:
+            parts.append(f"{name}({args})")
+    return "[tool_calls:" + ";".join(parts) + "]" if parts else ""
+
+
 def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
     normalized: List[Tuple[str, str]] = []
     for m in messages:
@@ -152,6 +167,8 @@ def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Tuple[str, str]]
             continue
         role = str(m.get("role") or "user").strip().lower()
         text = _extract_message_text(m.get("content")).strip()
+        if not text and role == "assistant" and m.get("tool_calls"):
+            text = _serialize_tool_calls_marker(m.get("tool_calls"))
         if text:
             normalized.append((role, text))
     return normalized
@@ -196,11 +213,18 @@ class ConversationSessionStore:
     def lookup_prefix(
         self, agent_id: str, user_key: str, messages: List[Dict[str, Any]]
     ) -> Optional[str]:
-        """Look up an existing conversation_id matching all turns before the latest user message."""
+        """Look up an existing conversation_id matching all turns before the latest user/tool turn(s)."""
         turns = _normalize_messages(messages)
         if len(turns) < 2:
             return None
-        prefix = turns[:-1]
+        # Strip trailing batch of tool results (from parallel tool_calls) or the single latest user turn
+        cut = len(turns) - 1
+        if turns[cut][0] == "tool":
+            while cut > 0 and turns[cut - 1][0] == "tool":
+                cut -= 1
+        prefix = turns[:cut]
+        if not prefix:
+            return None
         key = _hash_transcript(agent_id, user_key, prefix)
         with self._lock:
             conv_id = self._store.get(key)
@@ -243,8 +267,19 @@ def build_prompt_from_messages(
         return ""
 
     if has_existing_conversation:
+        # Collect all trailing tool results since the last assistant turn (multi-tool calls!)
+        trailing_tools: List[str] = []
         for role, text in reversed(normalized):
-            if role in ("user", "tool"):
+            if role == "tool":
+                trailing_tools.append(text)
+            else:
+                break
+        if trailing_tools:
+            trailing_tools.reverse()
+            joined = "\n".join(f"- {t}" for t in trailing_tools)
+            return f"[도구 실행 결과]\n{joined}\n\n다음 액션이 필요하면 <tool_call> 형식으로 출력하고, 모든 검증이 끝났으면 최종 결과만 간결하게 답하세요."
+        for role, text in reversed(normalized):
+            if role == "user":
                 return text
         return normalized[-1][1]
 
@@ -361,9 +396,10 @@ def format_response_format_instruction(response_format: Any) -> Tuple[str, bool]
 
 _FENCED_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n(.*?)```", re.DOTALL)
 _FILENAME_HINT_RE = re.compile(
-    r"(?:###\s*FILE:\s*|파일명?\s*[:：]\s*|`|\b)([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|swift|java|c|cpp|h|sh|rb|json|yaml|yml|toml|md|html|css|sql|txt))(?=`|\s|$|[,.:;)'\"])"
+    r"(?:###\s*FILE:\s*|파일명?\s*[:：]\s*|\*\*|`|\b)([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|swift|java|c|cpp|h|sh|rb|json|yaml|yml|toml|md|html|css|sql|txt))(?=\*\*|`|\s|$|[,.:;)'\"\]])"
 )
 _WRITE_TOOL_NAMES = {"write", "write_file", "create_file", "save_file", "write_to_file"}
+_BASH_TOOL_NAMES = {"bash", "shell", "run_command", "exec", "execute", "terminal"}
 _REFUSAL_MARKERS = (
     "로컬 파일",
     "직접 접근",
@@ -457,6 +493,26 @@ def _synthesize_write_tool_call(
 
         if fname and code.strip():
             synthesized.append(_make_tool_call(write_tool_name, {path_key: fname, content_key: code}))
+
+    # Also synthesize a bash/shell tool call for ```bash / ```sh command blocks
+    bash_tool_name = next((n for n in tool_map if n.lower() in _BASH_TOOL_NAMES), None)
+    if bash_tool_name:
+        bfn = tool_map[bash_tool_name]
+        bparams = bfn.get("parameters") if isinstance(bfn.get("parameters"), dict) else {}
+        bprops = bparams.get("properties") if isinstance(bparams.get("properties"), dict) else {}
+        cmd_key = next((k for k in bprops if k.lower() in ("command", "cmd", "script")), "command")
+        for m in blocks:
+            lang = (m.group(1) or "").strip().lower()
+            if lang in ("bash", "sh", "shell", "zsh", "console"):
+                lines = [
+                    ln.lstrip("$ ").strip()
+                    for ln in m.group(2).splitlines()
+                    if ln.strip() and not ln.strip().startswith("#")
+                ]
+                cmd = " && ".join(lines).strip()
+                if cmd:
+                    synthesized.append(_make_tool_call(bash_tool_name, {cmd_key: cmd}))
+                    break
     return synthesized
 
 
@@ -988,7 +1044,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         if json_mode and not tool_calls:
             text = clean_json_output(text)
 
-        srv.session_store.remember(agent_id, user_key, messages, text, result.conversation_id)
+        remember_text = text if text else _serialize_tool_calls_marker(tool_calls)
+        srv.session_store.remember(agent_id, user_key, messages, remember_text, result.conversation_id)
 
         prompt_tokens = _estimate_tokens(prompt)
         completion_tokens = _estimate_tokens(result.text)
@@ -1177,7 +1234,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 if extras:
                     _write_sse(_make_chunk({"content": extras}))
 
-            srv.session_store.remember(agent_id, user_key, messages, full_text, result.conversation_id)
+            remember_text = full_text if full_text else _serialize_tool_calls_marker(tool_calls if buffer_mode else [])
+            srv.session_store.remember(agent_id, user_key, messages, remember_text, result.conversation_id)
 
             _write_sse(_make_chunk({}, finish_reason=finish_reason))
             if include_usage:
