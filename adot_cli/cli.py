@@ -759,6 +759,21 @@ def _handle_note(client: AdotClient, rest: List[str]) -> int:
     p_quota = sub.add_parser("quota", help="노트 사용량 조회")
     p_quota.add_argument("--json", dest="as_json", action="store_true")
 
+    p_up = sub.add_parser("upload", help="오디오 파일 업로드로 새 노트 생성")
+    p_up.add_argument("audio_file", help="업로드할 오디오 파일 경로 (m4a, mp3, wav, ogg 등)")
+    p_up.add_argument("--title", default=None, help="노트 제목 (기본: 파일명)")
+    p_up.add_argument("--folder", dest="folder_id", default=None, help="저장할 폴더 ID")
+    p_up.add_argument("--note-id", dest="note_id", default=None, help="기존 note_id에 오디오 업로드")
+    p_up.add_argument("--json", dest="as_json", action="store_true")
+
+    p_st = sub.add_parser("status", help="노트 변환/처리 상태 확인")
+    p_st.add_argument("note_id", help="노트 ID")
+    p_st.add_argument("--json", dest="as_json", action="store_true")
+
+    p_dl = sub.add_parser("download-audio", help="노트 원본 오디오 다운로드")
+    p_dl.add_argument("note_id", help="노트 ID")
+    p_dl.add_argument("-o", "--output", default=".", help="저장 경로 (기본: 현재 폴더)")
+
     ns = p.parse_args(rest or ["list"])
     cmd = ns.note_cmd or "list"
     as_json = getattr(ns, "as_json", False)
@@ -849,6 +864,27 @@ def _handle_note(client: AdotClient, rest: List[str]) -> int:
     if cmd == "quota":
         res = client.get_note_quota()
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if cmd == "upload":
+        res = client.upload_note_audio(
+            Path(ns.audio_file),
+            title=ns.title,
+            folder_id=ns.folder_id,
+            note_id=ns.note_id,
+        )
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        print(f"오디오 업로드 완료: note_id={res['note_id']} ({res['file_name']}, {res['size']} bytes)")
+        print(f"상태 확인: adot note status {res['note_id']}")
+        return 0
+    if cmd == "status":
+        res = client.get_note_status(ns.note_id)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if cmd == "download-audio":
+        saved = client.download_note_audio(ns.note_id, Path(ns.output))
+        print(f"오디오 저장 완료: {saved}")
         return 0
 
     return 1

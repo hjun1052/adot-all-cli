@@ -333,6 +333,28 @@ class TestPresetsAndFileMentions(unittest.TestCase):
         self.assertFalse(r_task["result"]["isError"])
         self.assertIn("식당 예약 확인", r_task["result"]["content"][0]["text"])
 
+        # Note upload / status / download-audio CLI handlers
+        from adot_cli.cli import _handle_note
+
+        fake_client.upload_note_audio.return_value = {
+            "note_id": "n-99",
+            "file_name": "meeting.m4a",
+            "size": 1024,
+            "status": 200,
+        }
+        fake_client.get_note_status.return_value = {"status": "CONVERTED"}
+        fake_client.download_note_audio.return_value = Path("/tmp/meeting.m4a")
+
+        nbuf = io.StringIO()
+        with mock.patch("sys.stdout", nbuf):
+            self.assertEqual(_handle_note(fake_client, ["upload", "meeting.m4a", "--title", "주간회의"]), 0)
+            self.assertEqual(_handle_note(fake_client, ["status", "n-99"]), 0)
+            self.assertEqual(_handle_note(fake_client, ["download-audio", "n-99", "-o", "/tmp"]), 0)
+        nout = nbuf.getvalue()
+        self.assertIn("n-99", nout)
+        self.assertIn("CONVERTED", nout)
+        self.assertIn("/tmp/meeting.m4a", nout)
+
 
 if __name__ == "__main__":
     unittest.main()

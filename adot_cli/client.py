@@ -819,6 +819,116 @@ class AdotClient:
         self._require_authenticated("에이닷올 노트")
         return self._request_json("GET", "/api/note/v1/user/quota")
 
+    def create_note(self, title: Optional[str] = None, folder_id: Optional[str] = None) -> Dict[str, Any]:
+        self._require_authenticated("에이닷올 노트 생성")
+        body: Dict[str, Any] = {}
+        if title:
+            body["title"] = title
+        if folder_id:
+            body["folderId"] = folder_id
+        res = self._request_json("POST", "/api/note/v2/notes", body=body)
+        if isinstance(res, dict) and isinstance(res.get("data"), dict):
+            return res["data"]
+        if isinstance(res, dict):
+            return res
+        raise AdotAPIError(f"노트 생성 실패: {res}")
+
+    def get_note_status(self, note_id: str) -> Any:
+        self._require_authenticated("에이닷올 노트")
+        return self._request_json("GET", f"/api/note/v1/notes/{urllib.parse.quote(note_id)}/status")
+
+    def upload_note_audio(
+        self,
+        audio_path: Path,
+        title: Optional[str] = None,
+        folder_id: Optional[str] = None,
+        note_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create a note (or reuse note_id) and upload an audio file via signed URL."""
+        self._require_authenticated("에이닷올 노트 음성 업로드")
+        path = Path(audio_path).expanduser()
+        if not path.is_file():
+            raise AdotAPIError(f"오디오 파일을 찾을 수 없습니다: {path}")
+
+        if not note_id:
+            created = self.create_note(title=title or path.stem, folder_id=folder_id)
+            note_id = str(created.get("noteId") or created.get("id") or "")
+            if not note_id:
+                raise AdotAPIError(f"노트 ID를 받지 못했습니다: {created}")
+
+        signed_res = self._request_json(
+            "POST",
+            "/api/note/v1/files/upload/signed-url",
+            body={"noteId": note_id, "fileType": "audio"},
+        )
+        signed_url = ""
+        if isinstance(signed_res, dict):
+            data_obj = signed_res.get("data") if isinstance(signed_res.get("data"), dict) else signed_res
+            signed_url = str(data_obj.get("signedUrl") or "")
+        if not signed_url:
+            raise AdotAPIError(f"오디오 업로드 서명 URL 발급 실패: {signed_res}")
+
+        raw_bytes = path.read_bytes()
+        mime_type = mimetypes.guess_type(path.name)[0] or "audio/mpeg"
+        boundary = f"----AdotNoteAudio{uuid.uuid4().hex}"
+        body = _encode_multipart(
+            boundary=boundary,
+            fields={},
+            files=[("file", path.name, mime_type, raw_bytes)],
+        )
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Content-Length": str(len(body)),
+        }
+        req = urllib.request.Request(signed_url, data=body, headers=headers, method="POST")
+        try:
+            with self._opener.open(req, timeout=self.idle_timeout) as resp:
+                resp_raw = resp.read().decode("utf-8", errors="replace").strip()
+                upload_status = resp.status
+        except urllib.error.HTTPError as exc:
+            try:
+                err_txt = exc.read().decode("utf-8", errors="replace")
+                raise AdotAPIError(
+                    _format_http_error(exc.code, "POST", signed_url, err_txt),
+                    status=exc.code,
+                    payload=err_txt,
+                ) from exc
+            finally:
+                try:
+                    exc.close()
+                except Exception:
+                    pass
+
+        try:
+            upload_data = json.loads(resp_raw) if resp_raw else {}
+        except json.JSONDecodeError:
+            upload_data = {"raw": resp_raw}
+
+        return {
+            "note_id": note_id,
+            "file_name": path.name,
+            "size": len(raw_bytes),
+            "status": upload_status,
+            "upload_response": upload_data,
+        }
+
+    def download_note_audio(self, note_id: str, dest_path: Path) -> Path:
+        """Download the original audio recording of a note via signed URL."""
+        self._require_authenticated("에이닷올 노트 오디오 다운로드")
+        signed_res = self._request_json(
+            "POST",
+            "/api/note/v1/files/download/signed-url",
+            body={"noteId": note_id, "fileType": "audio"},
+        )
+        signed_url = ""
+        if isinstance(signed_res, dict):
+            data_obj = signed_res.get("data") if isinstance(signed_res.get("data"), dict) else signed_res
+            signed_url = str(data_obj.get("signedUrl") or "")
+        if not signed_url:
+            raise AdotAPIError(f"오디오 다운로드 서명 URL 발급 실패: {signed_res}")
+        return self.download_file(signed_url, dest_path)
+
     # ------------------------------------------------------------------
     # 장기기억 (Agentic / Episodic Memory)
     # ------------------------------------------------------------------
