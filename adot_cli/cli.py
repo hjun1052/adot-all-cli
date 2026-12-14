@@ -1279,6 +1279,68 @@ def _export_conversation_markdown(client: AdotClient, conv_id: str, dest: Path) 
     return out
 
 
+_ADOT_LOGO_LINES = (
+    "         ▄███▄          ▄███▄   ▄███▄   ",
+    "        ▄█▀  ██        ▄█▀  ██ ██   ██  ",
+    "        ██   ▀█▄       ██   ██ ██   ██  ",
+    "   ▄▄▄▄▄█▄▄▄▄ ██       ▀█▄ ▄█▀ ██  ▄█   ",
+    " ▄█▀▀▀▀██▀▀▀   ██       ██▄█▀   ██▄█▀   ",
+    "██   ▄██       ▀█▄  ▄▄▄  ▀██▄  ▄▄██▄▄   ",
+    " ▀███▀▀          ▀▀ ▀▀▀    ▀▀▀▀▀▀  ▀▀▀▀▀",
+)
+
+_ADOT_GRADIENT_STOPS = (
+    (0.00, (23, 85, 245)),   # #1755F5
+    (0.52, (34, 77, 244)),   # #224DF4
+    (0.78, (81, 70, 244)),   # #5146F4
+    (1.00, (135, 66, 245)),  # #8742F5
+)
+
+
+def _gradient_rgb(t: float) -> Tuple[int, int, int]:
+    t = max(0.0, min(1.0, t))
+    for i in range(len(_ADOT_GRADIENT_STOPS) - 1):
+        t0, c0 = _ADOT_GRADIENT_STOPS[i]
+        t1, c1 = _ADOT_GRADIENT_STOPS[i + 1]
+        if t <= t1:
+            local = (t - t0) / (t1 - t0) if t1 > t0 else 0.0
+            return (
+                int(round(c0[0] + (c1[0] - c0[0]) * local)),
+                int(round(c0[1] + (c1[1] - c0[1]) * local)),
+                int(round(c0[2] + (c1[2] - c0[2]) * local)),
+            )
+    return _ADOT_GRADIENT_STOPS[-1][1]
+
+
+def _render_adot_logo(stream: Any = None, indent: str = "  ") -> str:
+    target = stream or sys.stdout
+    encoding = (getattr(target, "encoding", None) or "utf-8").lower()
+    use_unicode = "utf" in encoding
+    lines = _ADOT_LOGO_LINES
+    if not use_unicode:
+        trans = str.maketrans({"█": "#", "▀": "^", "▄": "."})
+        lines = tuple(line.translate(trans) for line in lines)
+
+    width = max(len(line) for line in lines)
+    color_on = _use_color(target)
+    rendered: List[str] = []
+    for line in lines:
+        trimmed = line.rstrip()
+        if not color_on:
+            rendered.append(indent + trimmed)
+            continue
+        parts: List[str] = [indent]
+        for idx, ch in enumerate(trimmed):
+            if ch == " ":
+                parts.append(" ")
+            else:
+                r, g, b = _gradient_rgb(idx / max(1, width - 1))
+                parts.append(f"\033[38;2;{r};{g};{b}m{ch}")
+        parts.append("\033[0m")
+        rendered.append("".join(parts))
+    return "\n".join(rendered)
+
+
 def _run_repl(
     client: AdotClient,
     conversation_id: Optional[str],
@@ -1289,7 +1351,10 @@ def _run_repl(
 ) -> int:
     me = client.ensure_session()
     mode_label = "로그인 세션" if me.get("authenticated") else "익명 세션"
-    print(_c(f"에이닷올 CLI v{__version__}", "1;36", sys.stdout) + f" ({mode_label})")
+    print()
+    print(_render_adot_logo(sys.stdout))
+    print()
+    print("  " + _c(f"에이닷올 CLI v{__version__}", "1;36", sys.stdout) + f" ({mode_label})")
     notice = maybe_check_update_notice(client)
     if notice:
         print(_c(f"↑ {notice}", "33", sys.stdout))
