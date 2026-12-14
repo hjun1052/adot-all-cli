@@ -326,13 +326,34 @@ def get_mcp_client_targets(home: Optional[Path] = None) -> Dict[str, Dict[str, A
         claude_desktop_cfg = xdg / "Claude" / "claude_desktop_config.json"
 
     return {
-        "claude-desktop": {"label": "Claude Desktop", "path": claude_desktop_cfg, "format": "json"},
-        "cursor": {"label": "Cursor", "path": h / ".cursor" / "mcp.json", "format": "json"},
-        "claude-code": {"label": "Claude Code", "path": h / ".claude.json", "format": "json"},
-        "codex": {"label": "Codex CLI", "path": h / ".codex" / "config.toml", "format": "toml"},
+        "claude-desktop": {
+            "label": "Claude Desktop",
+            "path": claude_desktop_cfg,
+            "detect_path": claude_desktop_cfg.parent,
+            "format": "json",
+        },
+        "cursor": {
+            "label": "Cursor",
+            "path": h / ".cursor" / "mcp.json",
+            "detect_path": h / ".cursor",
+            "format": "json",
+        },
+        "claude-code": {
+            "label": "Claude Code",
+            "path": h / ".claude.json",
+            "detect_path": h / ".claude",
+            "format": "json",
+        },
+        "codex": {
+            "label": "Codex CLI",
+            "path": h / ".codex" / "config.toml",
+            "detect_path": h / ".codex",
+            "format": "toml",
+        },
         "antigravity": {
             "label": "Antigravity",
             "path": h / ".gemini" / "antigravity" / "mcp_config.json",
+            "detect_path": h / ".gemini" / "antigravity",
             "format": "json",
         },
     }
@@ -420,7 +441,8 @@ def get_mcp_install_status(home: Optional[Path] = None) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for key, info in get_mcp_client_targets(home=home).items():
         cfg_path: Path = info["path"]
-        detected = cfg_path.exists() or cfg_path.parent.exists()
+        detect_path: Path = info["detect_path"]
+        detected = cfg_path.exists() or detect_path.exists()
         installed = (
             _is_installed_toml_mcp(cfg_path)
             if info["format"] == "toml"
@@ -458,7 +480,7 @@ def install_mcp_clients(
     else:
         chosen = [
             k for k, info in all_targets.items()
-            if info["path"].exists() or info["path"].parent.exists()
+            if info["path"].exists() or info["detect_path"].exists()
         ]
 
     results: List[Tuple[str, str, bool, str]] = []
