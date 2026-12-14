@@ -847,6 +847,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         self._send_cors_headers()
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("Transfer-Encoding", "chunked")
         self.send_header("Connection", "close")
         self.send_header("X-Accel-Buffering", "no")
         self.send_header("X-Adot-Conversation-Id", conv_id)
@@ -858,8 +859,15 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 line = f"data: {obj}\n\n".encode("utf-8")
             else:
                 line = f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode("utf-8")
-            self.wfile.write(line)
+            self.wfile.write(f"{len(line):x}\r\n".encode("ascii") + line + b"\r\n")
             self.wfile.flush()
+
+        def _end_chunked() -> None:
+            try:
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
 
         def _make_chunk(delta: Dict[str, Any], finish_reason: Optional[str] = None) -> Dict[str, Any]:
             return {
@@ -969,6 +977,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 _write_sse("[DONE]")
             except Exception:
                 pass
+        finally:
+            _end_chunked()
 
     # ------------------------------------------------------------------
     # OpenAI Responses API (/v1/responses)
@@ -1083,6 +1093,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             self._send_cors_headers()
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-cache")
+            self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Connection", "close")
             self.send_header("X-Accel-Buffering", "no")
             self.send_header("X-Adot-Conversation-Id", conv_id)
@@ -1092,8 +1103,15 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             def _emit(event_type: str, data_obj: Dict[str, Any]) -> None:
                 payload_str = json.dumps({"type": event_type, **data_obj}, ensure_ascii=False)
                 raw = f"event: {event_type}\ndata: {payload_str}\n\n".encode("utf-8")
-                self.wfile.write(raw)
+                self.wfile.write(f"{len(raw):x}\r\n".encode("ascii") + raw + b"\r\n")
                 self.wfile.flush()
+
+            def _end_resp_chunked() -> None:
+                try:
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
 
             try:
                 _emit(
@@ -1145,6 +1163,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                     _emit("error", {"error": {"message": str(exc), "type": "api_error"}})
                 except Exception:
                     pass
+            finally:
+                _end_resp_chunked()
 
 
 def _responses_input_to_messages(
