@@ -178,6 +178,21 @@ class TestPresetsAndFileMentions(unittest.TestCase):
             untouched = expand_file_mentions("hello @nonexistent_user_handle")
             self.assertEqual(untouched, "hello @nonexistent_user_handle")
 
+    def test_repl_double_ctrl_c_hint_and_exit(self) -> None:
+        from adot_cli.cli import _run_repl
+
+        fake_client = mock.MagicMock()
+        fake_client.ensure_session.return_value = {"authenticated": False, "anonymous": True}
+        out = io.StringIO()
+
+        with mock.patch("builtins.input", side_effect=[KeyboardInterrupt, KeyboardInterrupt]), mock.patch(
+            "sys.stdout", out
+        ):
+            rc = _run_repl(fake_client, conversation_id=None, agent_id="b2c_core_agent", show_progress=False)
+
+        self.assertEqual(rc, 0)
+        self.assertIn("종료하려면 Ctrl+C를 한 번 더 누르거나 Ctrl+D를 누르세요.", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import sys
+import time
 import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -789,15 +790,22 @@ def _run_repl(
     cached_list: List[Dict[str, Any]] = []
     last_answer = ""
     sent_system = False
+    last_ctrl_c_at = 0.0
 
     while True:
         try:
             prompt = input(_c("you> ", "1;34", sys.stdout)).strip()
+            last_ctrl_c_at = 0.0
         except EOFError:
             print()
             break
         except KeyboardInterrupt:
-            print()
+            now = time.monotonic()
+            if now - last_ctrl_c_at <= 2.0:
+                print()
+                break
+            last_ctrl_c_at = now
+            print(f"\n{_c('종료하려면 Ctrl+C를 한 번 더 누르거나 Ctrl+D를 누르세요.', '2', sys.stdout)}")
             continue
 
         if not prompt:
