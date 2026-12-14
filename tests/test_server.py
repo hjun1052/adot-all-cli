@@ -366,24 +366,25 @@ class TestServiceAndCurlParser(unittest.TestCase):
 
     def test_cross_platform_config_dir_resolution(self) -> None:
         import os
+        from pathlib import Path
         from adot_cli.client import get_default_config_dir
 
         with mock.patch.dict(os.environ, {"ADOT_CONFIG_DIR": "/tmp/custom-adot"}, clear=False):
-            self.assertEqual(str(get_default_config_dir()), "/tmp/custom-adot")
+            self.assertEqual(get_default_config_dir(), Path("/tmp/custom-adot"))
 
         with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/xdg"}, clear=False):
             env_without_override = {k: v for k, v in os.environ.items() if k != "ADOT_CONFIG_DIR"}
             with mock.patch.dict(os.environ, env_without_override, clear=True), mock.patch(
                 "adot_cli.client.sys.platform", "linux"
             ):
-                self.assertEqual(str(get_default_config_dir()), "/tmp/xdg/adot-cli")
+                self.assertEqual(get_default_config_dir(), Path("/tmp/xdg") / "adot-cli")
 
         with mock.patch.dict(os.environ, {"APPDATA": "/tmp/AppData/Roaming"}, clear=False):
             env_without_override = {k: v for k, v in os.environ.items() if k != "ADOT_CONFIG_DIR"}
             with mock.patch.dict(os.environ, env_without_override, clear=True), mock.patch(
                 "adot_cli.client.sys.platform", "win32"
             ):
-                self.assertEqual(str(get_default_config_dir()), "/tmp/AppData/Roaming/adot-cli")
+                self.assertEqual(get_default_config_dir(), Path("/tmp/AppData/Roaming") / "adot-cli")
 
     def test_updater_check_and_pull_on_local_bare_remote(self) -> None:
         import subprocess
