@@ -1,8 +1,9 @@
 # adot-all-cli
 
-> **⚠️ 비공식 개인 학습 목적 프로젝트 안내**
-> 본 프로젝트는 **개인적인 기술 학습**을 목적으로 제작된 비공식 프로젝트입니다.
-> SK텔레콤(SKT) 및 에이닷올(A.ll)과 어떠한 제휴·승인·후원 관계도 없으며, 프로덕션·상업적·대량 자동화 용도로 제작되지 않았습니다. 사용 전 하단의 [면책 조항](#면책-조항-disclaimer)을 반드시 확인해 주세요.
+> **⚠️ 비공식·개인 학습 목적 프로젝트 안내 (Disclaimer)**
+> 본 저장소는 **개인적인 기술 학습(HTTP/SSE 스트리밍, CLI 설계, OpenAI 호환 프록시 구현)** 을 목적으로 작성된 비공식 프로젝트입니다.
+> SK텔레콤(SKT) 및 에이닷올(A.ll)과 어떠한 제휴·승인·후원 관계도 없으며, 상업적·프로덕션·대량 자동화 용도로 제작되지 않았습니다.
+> 사용 전 반드시 하단의 [면책 조항 (Disclaimer)](#면책-조항-disclaimer)을 숙지하시기 바라며, 권리자의 요청 시 본 저장소는 즉시 비공개 전환 또는 삭제될 수 있습니다.
 
 SKT **에이닷올 (`https://all.adot.ai`)** 을 macOS, Linux, Windows 터미널에서 직접 사용하고, 로컬 **OpenAI 호환 API 서버**(`/v1/chat/completions`, `/v1/responses`)로도 띄울 수 있는 크로스 플랫폼 CLI 도구입니다.
 
@@ -281,12 +282,32 @@ python3 -m unittest discover -s tests -v
 
 ## 면책 조항 (Disclaimer)
 
-- **비공식·개인 학습 목적**: 본 프로젝트는 개인적인 기술 학습을 목적으로 작성된 비공식 프로젝트이며, SK텔레콤(SK Telecom Co., Ltd.) 또는 에이닷올(A.ll) 공식 서비스와 무관합니다. 상표권 및 서비스에 대한 모든 권리는 각 권리자에게 있습니다.
-- **무보증 (AS-IS)**: 본 소프트웨어는 "있는 그대로(AS-IS)" 제공되며, 상품성·특정 목적 적합성·지속적 동작 여부에 대해 명시적 또는 묵시적 어떠한 보증도 하지 않습니다.
-- **서비스 변경에 따른 중단**: 공식 공개 API가 아닌 `all.adot.ai` 웹 클라이언트의 내부 엔드포인트를 기반으로 동작하므로, 서비스 측 정책·인증·API 구조 변경 시 사전 예고 없이 일부 또는 전체 기능이 작동하지 않을 수 있습니다.
-- **사용자 책임**: 본 도구의 사용으로 인해 발생하는 모든 결과(서비스 이용약관 위반 여부, 계정 제한/정지, 레이트 리밋, 데이터 손실, 오작동 등)에 대한 책임은 전적으로 사용자 본인에게 있으며, 작성자는 어떠한 직·간접적 손해에 대해서도 책임을 지지 않습니다.
-- **적절한 사용 권장**: 대량 요청·자동화 크롤링·어뷰징·상업적 재배포 용도로 사용하지 마시고, 개인적인 학습 범위 내에서 서비스 이용약관과 관련 법령을 준수해 사용해 주세요.
-- **기능 제약**: 웹 전용 인터랙티브 카드(KTX 예매, 전화 대신 걸기, 공공 증명서 발급 등)는 텍스트 요약 및 선택지 표시까지만 지원합니다.
+본 소프트웨어를 다운로드, 설치 또는 실행하는 경우 아래 내용에 모두 동의하는 것으로 간주합니다.
+
+1. **비공식·개인 학습 목적**
+   - 본 프로젝트는 개인적인 프로그래밍 및 프로토콜(HTTP/SSE, OpenAI 호환 API) 학습을 목적으로 작성된 비공식 오픈소스 프로젝트입니다.
+   - SK텔레콤 주식회사(SK Telecom Co., Ltd.), 에이닷(A.), 에이닷올(A.ll) 및 관련 계열사와 어떠한 제휴, 승인, 보증, 후원 관계도 없습니다.
+   - 문서 및 코드에 언급된 모든 서비스명·상표·로고에 대한 권리는 각 권리자에게 귀속됩니다.
+2. **이용약관 및 관련 법령 준수**
+   - 사용자는 본 도구를 사용하기 전에 대상 서비스의 이용약관, 운영정책 및 관련 법령을 스스로 확인하고 준수해야 합니다.
+   - 상업적 이용·재배포·재판매, 대량 자동화 호출, 크롤링, 어뷰징, 서비스 부하 유발, 타인의 계정 또는 인증 정보 무단 사용 등 대상 서비스의 정책이나 법령에 위배되는 행위를 엄격히 금합니다.
+3. **무보증 (AS-IS) 및 책임의 제한**
+   - 본 소프트웨어는 어떠한 명시적·묵시적 보증(상품성, 특정 목적 적합성, 비침해성, 지속적 가용성 포함) 없이 **"있는 그대로(AS-IS)"** 제공됩니다.
+   - 본 도구의 사용 또는 사용 불가로 인해 발생하는 모든 직·간접적 손해(계정 제한·정지, 레이트 리밋, 접근 차단, 데이터 손실, 오작동, 법적 분쟁 등)에 대한 책임은 전적으로 사용자 본인에게 있으며, 제작자 및 기여자는 일체의 법적·재정적 책임을 지지 않습니다.
+4. **인증 정보 및 개인정보 관리**
+   - 사용자가 직접 등록하는 세션 쿠키(`SESSION`, `DEVICE_SERIAL_NUMBER`) 및 로컬 상태 파일은 사용자 본인의 기기에만 저장되며, 제작자나 제3자 서버로 수집·전송되지 않습니다.
+   - 인증 정보의 보관, 권한 관리, 유출 방지에 대한 모든 책임은 사용자 본인에게 있습니다.
+5. **서비스 변경에 따른 중단 및 권리자 요청 대응**
+   - 본 도구는 공식 공개 API가 아닌 웹 클라이언트의 동작을 학습 목적으로 연동한 것이므로, 대상 서비스의 정책·인증·API 변경 시 사전 예고 없이 일부 또는 전체 기능이 중단될 수 있습니다.
+   - 권리자(SK텔레콤 등)로부터 정당한 중단·삭제 요청이 접수될 경우, 본 저장소는 즉시 비공개 전환 또는 영구 삭제됩니다.
+6. **기능적 제약**
+   - 웹 전용 인터랙티브 카드(KTX 예매, 전화 대신 걸기, 공공 증명서 발급 등)는 텍스트 요약 및 선택지 표시까지만 지원합니다.
+
+### English Disclaimer
+
+> This project is an **unofficial, independent software created strictly for personal educational purposes** (learning HTTP/SSE streaming, cross-platform CLI design, and OpenAI-compatible proxy architecture). It is **not affiliated with, endorsed by, or sponsored by SK Telecom Co., Ltd. or A.ll (all.adot.ai)**. All trademarks belong to their respective owners.
+>
+> This software is provided **"AS IS"**, without warranty of any kind. Users are solely responsible for complying with the target service's Terms of Service and applicable laws. The author assumes **no liability** for any account restrictions, rate limiting, data loss, or damages arising from the use of this tool. Do not use this tool for commercial purposes, abuse, or high-volume automation. Upon a valid request from the rights holder, this repository will be promptly made private or removed.
 
 ## 라이선스
 
