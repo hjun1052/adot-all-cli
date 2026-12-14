@@ -549,6 +549,15 @@ class TestOpenAICompatServer(unittest.TestCase):
         self.assertEqual(stitched.count("def mul(a, b):"), 1)
         self.assertIn("return a * b", stitched)
 
+        # Edge case: mid-line truncation + short continuation ending with closing ```
+        mid1 = '**b.py**\n```python\ndef hello():\n    msg = "hel'
+        mid2 = 'lo world"\n    return msg\n```'
+        stitched_mid = _stitch_continuation(mid1, mid2)
+        self.assertFalse(_has_unclosed_code_fence(stitched_mid))
+        mid_code = stitched_mid.split("```python\n", 1)[1].rsplit("```", 1)[0]
+        compile(mid_code, "b.py", "exec")
+        self.assertIn('msg = "hello world"', mid_code)
+
         # End-to-end via OpenAICompatServer: Turn 1 truncated -> automatic continue -> valid write tool_call
         calls = {"n": 0}
 

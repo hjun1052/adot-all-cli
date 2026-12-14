@@ -486,16 +486,20 @@ def _stitch_continuation(prefix: str, continuation: str) -> str:
     if not cont.strip():
         return prefix
 
-    # If continuation reopened a ```lang fence (optionally after a 1-line preamble), drop up to that opening fence
     cont_lines = cont.splitlines()
-    for i, ln in enumerate(cont_lines[:4]):
-        if ln.lstrip().startswith("```"):
-            # Only strip if it looks like an opening fence (not a lone closing ``` at line 0)
-            if i > 0 or len(ln.strip()) > 3 or len(cont_lines) > 1:
-                if ln.strip() == "```" and i == 0 and len(cont_lines) == 1:
-                    break
-                cont_lines = cont_lines[i + 1 :]
-                break
+    had_reopened_fence = False
+    # Only treat a ``` line in the first few lines as a REOPENED opening fence if it is NOT the closing fence
+    # (i.e., it has a language tag like ```python, OR there is another closing ``` later in cont_lines).
+    fence_indices = [idx for idx, ln in enumerate(cont_lines) if ln.lstrip().startswith("```")]
+    for i in fence_indices:
+        if i >= 4:
+            break
+        ln_strip = cont_lines[i].strip()
+        is_opening = (len(ln_strip) > 3) or (len(fence_indices) >= 2 and i == fence_indices[0])
+        if is_opening and i < len(cont_lines) - 1:
+            cont_lines = cont_lines[i + 1 :]
+            had_reopened_fence = True
+            break
 
     # Trim leading overlap lines matching the tail of prefix (1 to 4 lines)
     prefix_lines = prefix.splitlines()
@@ -511,6 +515,23 @@ def _stitch_continuation(prefix: str, continuation: str) -> str:
     stitched_tail = "\n".join(cont_lines)
     if not stitched_tail:
         return prefix
+
+    # Mid-line cut detection: if prefix didn't end with newline and continuation finishes the same line
+    # (no reopened fence, no line overlap, and tail doesn't start with indentation or closing fence)
+    if (
+        not prefix.endswith("\n")
+        and not had_reopened_fence
+        and overlap == 0
+        and cont_lines
+        and cont_lines[0]
+        and not cont_lines[0][0].isspace()
+        and not cont_lines[0].startswith("```")
+    ):
+        last_line = prefix_lines[-1] if prefix_lines else ""
+        # Check if last_line looks incomplete (e.g. open quote, open paren, mid-identifier)
+        if last_line and not last_line.rstrip().endswith((":", ";", "{", "}", ")", "]", "'", '"')):
+            return prefix + stitched_tail
+
     sep = "" if (prefix.endswith("\n") or stitched_tail.startswith("\n")) else "\n"
     return prefix + sep + stitched_tail
 
