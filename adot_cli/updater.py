@@ -17,7 +17,7 @@ from .client import AdotClient, USER_AGENT
 
 DEFAULT_GITHUB_REPO = "hjun1052/adot-all-cli"
 DEFAULT_BRANCH = "main"
-UPDATE_CHECK_INTERVAL_SECONDS = 86400  # 24 hours
+UPDATE_CHECK_INTERVAL_SECONDS = 1800  # 30 minutes
 
 
 @dataclass
@@ -245,13 +245,17 @@ def perform_update(
 
 
 def maybe_check_update_notice(client: AdotClient) -> Optional[str]:
-    """Rate-limited (24h) update check for interactive sessions; returns a one-line notice or None."""
+    """Rate-limited (default 30m) update check for interactive sessions; returns a one-line notice or None."""
     if os.environ.get("ADOT_NO_UPDATE_CHECK") == "1":
         return None
+    interval = UPDATE_CHECK_INTERVAL_SECONDS
+    env_interval = os.environ.get("ADOT_UPDATE_CHECK_INTERVAL")
+    if env_interval and env_interval.isdigit():
+        interval = int(env_interval)
     state = client.load_state()
     now = int(time.time())
     last_check = int(state.get("last_update_check_at") or 0)
-    if now - last_check < UPDATE_CHECK_INTERVAL_SECONDS:
+    if interval > 0 and (now - last_check) < interval:
         return None
 
     state["last_update_check_at"] = now

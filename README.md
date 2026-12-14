@@ -255,7 +255,8 @@ adot update --force   # 원격 main으로 강제 동기화
 | `ADOT_GITHUB_REPO` | 설치/업데이트 대상 GitHub 저장소 (기본: `hjun1052/adot-all-cli`) |
 | `ADOT_BRANCH` | 설치/업데이트 대상 브랜치 (기본: `main`) |
 | `ADOT_AUTO_UPDATE=1` | REPL 실행 시 새 버전 감지하면 자동 업데이트 적용 |
-| `ADOT_NO_UPDATE_CHECK=1` | 24시간 주기 업데이트 알림 비활성화 |
+| `ADOT_UPDATE_CHECK_INTERVAL` | 자동 업데이트 확인 주기(초, 기본: `1800` = 30분, `0`이면 매번 확인) |
+| `ADOT_NO_UPDATE_CHECK=1` | 자동 업데이트 알림 비활성화 |
 | `NO_COLOR=1` | 터미널 ANSI 컬러 출력 비활성화 |
 
 기본 설정 경로 (원자적 저장, POSIX `0600` 권한):
