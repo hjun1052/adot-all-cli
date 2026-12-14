@@ -10,30 +10,32 @@
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#설치)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 
-**외부 패키지 0개(Python 표준 라이브러리)** 로 동작하는 SKT **에이닷올 (`all.adot.ai`)** 크로스 플랫폼 **CLI · 로컬 OpenAI 호환 API 서버 · 내장 MCP 서버**입니다.
+**API 키·결제·로그인 없이** 터미널·스크립트·AI 에이전트(MCP)에 바로 붙이는 **무료 한국어 AI 브리지**입니다.
+외부 패키지 **0개(Python 3.9+ 표준 라이브러리)** 로 SKT **에이닷올 (`all.adot.ai`)** 을 **CLI · 로컬 OpenAI 호환 서버 · MCP 서버**로 연결합니다.
 
 > ⚠️ **비공식·개인 학습 목적 프로젝트**: SK텔레콤(SKT) 및 에이닷올(A.ll)과 무관합니다. 사용 전 [면책 조항 (Disclaimer)](#면책-조항-disclaimer)을 확인해 주세요.
 
+### 어디에 쓰나요?
+
+1. **API 키 없이 스크립트·봇·토이 프로젝트에 OpenAI SDK 붙일 때** (`adot serve` → `http://127.0.0.1:8787/v1`)
+2. **Claude Desktop / Cursor / Codex에 한국어 실시간 검색 & 에이닷올 노트(회의록) 툴을 붙일 때** (`adot mcp install`)
+3. **터미널 작업 중 브라우저 없이 빠르게 질문·요약·명령어 생성할 때** (`adot`, `git diff | adot -p commit`, `adot cmd`)
+
 ```bash
-# 1) 로그인 없이 5초 만에 터미널에서 바로 질문
+# 1) 로그인 없이 5초 만에 터미널에서 실시간 한국어 검색·질문
 $ adot "오늘 서울 날씨 어때?"
 ⋯ 날씨를 찾아보고 있어요
 오늘 서울은 맑고 기온은 6.8도예요. 🌤
 
-# 2) 파이프 · 프리셋 · @파일/글롭 멘션 · 셸 명령어 · 자가수정 코딩 하네스
+# 2) 파이프 · 프리셋 · 셸 명령어 생성
 $ git diff | adot -p commit
-$ adot -p review @adot_cli/*.py
 $ adot cmd "최근 7일간 바뀐 10MB 이상 파일 찾아줘"
-$ adot code --plan --test "python3 -m unittest -v" "CSV SQL 쿼리 엔진과 테스트 만들어줘"
-$ adot code -i --test "python3 -m unittest -v"  # 대화형 반복 코딩 세션 (code> )
 
-# 3) 로컬 OpenAI 호환 서버 + 웹 대시보드 (/ui)
+# 3) 로컬 OpenAI 호환 서버 + 내장 웹 대시보드 (/ui)
 $ adot serve --port 8787
-에이닷올 OpenAI 호환 서버 실행 중: http://127.0.0.1:8787/v1
-  - 대시보드   : http://127.0.0.1:8787/ui
 
-# 4) Claude Desktop / Cursor / Codex용 내장 MCP 서버
-$ adot mcp
+# 4) Claude Desktop / Cursor / Codex에 MCP 원클릭 등록
+$ adot mcp install
 ```
 
 ---
@@ -194,6 +196,10 @@ adot history [conversation_id]
 adot export [conversation_id] -o chat.html
 adot rename <conv_id> "새 제목"
 adot delete <conv_id>
+
+# (실험적) 소규모 스크립트/유틸 자가수정 코딩 루프
+adot code --test "python3 -m unittest -v" "todo.py 만들어줘"
+adot code -i  # 대화형 반복 코딩 세션 (code> )
 
 # 파일/이미지 첨부 (jpg, jpeg, png, pdf, doc, docx, hwp, hwpx — 로그인 필요)
 adot -f report.pdf "핵심 내용 3줄로 요약해줘"
