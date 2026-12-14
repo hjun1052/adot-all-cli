@@ -790,18 +790,18 @@ def _run_repl(
     cached_list: List[Dict[str, Any]] = []
     last_answer = ""
     sent_system = False
-    last_ctrl_c_at = 0.0
+    last_ctrl_c_at: Optional[float] = None
 
     while True:
         try:
             prompt = input(_c("you> ", "1;34", sys.stdout)).strip()
-            last_ctrl_c_at = 0.0
+            last_ctrl_c_at = None
         except EOFError:
             print()
             break
         except KeyboardInterrupt:
             now = time.monotonic()
-            if now - last_ctrl_c_at <= 2.0:
+            if last_ctrl_c_at is not None and (now - last_ctrl_c_at) <= 2.0:
                 print()
                 break
             last_ctrl_c_at = now
