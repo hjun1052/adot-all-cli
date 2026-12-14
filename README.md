@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./assets/banner.svg" alt="A.ll to CLI" width="540" />
+</p>
+
 # adot-all-cli
 
 [![CI](https://github.com/hjun1052/adot-all-cli/actions/workflows/ci.yml/badge.svg)](https://github.com/hjun1052/adot-all-cli/actions/workflows/ci.yml)
