@@ -258,6 +258,61 @@ def build_coding_prompt(
     return "\n\n".join(sections)
 
 
+def check_python_syntax(rel_path: str, content: str) -> Optional[str]:
+    """Validate Python syntax before writing to disk; return formatted error or None."""
+    if not rel_path.endswith(".py"):
+        return None
+    try:
+        compile(content, rel_path, "exec")
+        return None
+    except SyntaxError as exc:
+        line_no = exc.lineno or 0
+        lines = content.splitlines()
+        snippet = ""
+        if 1 <= line_no <= len(lines):
+            start = max(1, line_no - 2)
+            end = min(len(lines), line_no + 2)
+            snippet = "\n".join(f"{i:4d}: {lines[i - 1]}" for i in range(start, end + 1))
+        return f"{rel_path}:{line_no} SyntaxError: {exc.msg}\n{snippet}".strip()
+
+
+def extract_error_context(output: str, work_dir: Path) -> Tuple[List[str], str]:
+    """Extract failing project filenames and numbered code snippets around traceback lines."""
+    base = work_dir.resolve()
+    tb_re = re.compile(r'File "([^"]+)", line (\d+)')
+    failing_files: List[str] = []
+    snippets: List[str] = []
+    seen_pairs: set[Tuple[str, int]] = set()
+
+    for m in tb_re.finditer(output):
+        raw_path, line_str = m.group(1), m.group(2)
+        line_no = int(line_str)
+        p = Path(raw_path)
+        if not p.is_absolute():
+            p = (base / p).resolve()
+        else:
+            p = p.resolve()
+        try:
+            rel = p.relative_to(base).as_posix()
+        except ValueError:
+            continue
+        if rel not in failing_files:
+            failing_files.append(rel)
+        if (rel, line_no) in seen_pairs or not p.is_file():
+            continue
+        seen_pairs.add((rel, line_no))
+        try:
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+            start = max(1, line_no - 5)
+            end = min(len(lines), line_no + 5)
+            ctx = "\n".join(f"{i:4d}: {lines[i - 1]}" for i in range(start, end + 1))
+            snippets.append(f"### ERROR CONTEXT: {rel} (around line {line_no})\n```python\n{ctx}\n```")
+        except OSError:
+            pass
+
+    return failing_files, "\n\n".join(snippets[:3])
+
+
 def run_test_command(test_cmd: str, work_dir: Path, timeout: int = 60) -> Tuple[int, str]:
     try:
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
@@ -375,13 +430,32 @@ def run_coding_loop(
                 )
 
         if apply_now:
+            syntax_errors: List[str] = []
+            applied_now: List[str] = []
             for ed in valid_edits:
+                syn_err = check_python_syntax(ed.rel_path, ed.new_content)
+                if syn_err:
+                    syntax_errors.append(syn_err)
+                    _say(f"문법 오류 감지 (덮어쓰기 차단): {ed.rel_path}")
+                    continue
                 target = work_dir / ed.rel_path
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(ed.new_content, encoding="utf-8")
+                applied_now.append(ed.rel_path)
                 if ed.rel_path not in all_written:
                     all_written.append(ed.rel_path)
-            _say(f"적용 완료: {', '.join(ed.rel_path for ed in valid_edits)}")
+            if applied_now:
+                _say(f"적용 완료: {', '.join(applied_now)}")
+            if syntax_errors:
+                err_block = "\n\n".join(syntax_errors)
+                _say(f"문법 오류 자가 수정 요청 중...\n{err_block[:400]}")
+                current_prompt = (
+                    "방금 출력한 파일에 Python 문법 오류(SyntaxError)가 있어 적용을 보류했습니다.\n"
+                    "정상인 다른 파일은 절대 다시 출력하지 말고, **아래 오류가 난 파일만** 수정해서 "
+                    "`### PATCH: 파일명` (또는 `### FILE: 파일명`)으로 출력해 주세요:\n\n"
+                    f"```\n{err_block}\n```"
+                )
+                continue
 
         if not test_cmd:
             test_passed = None
@@ -409,12 +483,19 @@ def run_coding_loop(
             )
 
         test_passed = False
-        tail = output[-1800:] if len(output) > 1800 else output
+        tail = output[-1600:] if len(output) > 1600 else output
+        failing_files, err_snippets = extract_error_context(output, work_dir)
+        target_hint = (
+            f"정상인 다른 파일은 절대 다시 출력하지 말고, 오류가 발생한 파일({', '.join(failing_files)})만 "
+            if failing_files
+            else "문제가 있는 파일만 "
+        )
         _say(f"검증 실패 (exit {rc}) — 자가 수정 시도 중...\n{tail[:400]}")
         current_prompt = (
             f"검증 명령 `{test_cmd}`가 실패했습니다 (exit {rc}).\n"
-            f"아래 에러 로그를 분석하고 문제가 있는 파일을 수정해서 반드시 `### FILE: 파일명` 형식으로 전체 코드를 다시 출력해 주세요.\n\n"
-            f"```\n{tail}\n```"
+            f"{target_hint}`### PATCH: 파일명` (SEARCH/REPLACE) 또는 `### FILE: 파일명`으로 수정해 주세요.\n\n"
+            + (f"{err_snippets}\n\n" if err_snippets else "")
+            + f"[에러 로그]\n```\n{tail}\n```"
         )
 
     return CodeRunResult(

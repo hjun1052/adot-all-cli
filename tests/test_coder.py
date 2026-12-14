@@ -104,6 +104,48 @@ class TestCoderHarness(unittest.TestCase):
             self.assertIn("math_util.py", res.written_files)
             self.assertIn("return a * b", (work / "math_util.py").read_text(encoding="utf-8"))
 
+    def test_syntax_guard_prevents_overwriting_working_file(self) -> None:
+        from adot_cli.coder import check_python_syntax, extract_error_context
+
+        err = check_python_syntax("broken.py", "def f():\n    return (1 + 2\n")
+        self.assertIsNotNone(err)
+        assert err is not None
+        self.assertIn("SyntaxError", err)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            good = work / "good.py"
+            good.write_text("def ok():\n    return 42\n", encoding="utf-8")
+
+            fake_client = mock.MagicMock()
+            fake_client.chat.side_effect = [
+                ChatResult(
+                    dialog_id="d1",
+                    conversation_id="c-syn",
+                    text="### FILE: good.py\n```python\ndef ok():\n    return (42\n```\n",
+                    ended="done",
+                ),
+                ChatResult(
+                    dialog_id="d2",
+                    conversation_id="c-syn",
+                    text="### FILE: good.py\n```python\ndef ok():\n    return 99\n```\n",
+                    ended="done",
+                ),
+            ]
+            res = run_coding_loop(
+                client=fake_client,
+                task="ok를 99로 바꿔줘",
+                work_dir=work,
+                max_turns=2,
+                auto_approve=True,
+            )
+            self.assertEqual(res.turns, 2)
+            self.assertIn("return 99", good.read_text(encoding="utf-8"))
+
+            files, ctx = extract_error_context(f'File "{good}", line 2, in ok\nValueError', work)
+            self.assertEqual(files, ["good.py"])
+            self.assertIn("return 99", ctx)
+
 
 if __name__ == "__main__":
     unittest.main()
