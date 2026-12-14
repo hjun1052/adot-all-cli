@@ -385,6 +385,51 @@ class TestServiceAndCurlParser(unittest.TestCase):
             ):
                 self.assertEqual(str(get_default_config_dir()), "/tmp/AppData/Roaming/adot-cli")
 
+    def test_updater_check_and_pull_on_local_bare_remote(self) -> None:
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from adot_cli.updater import check_for_updates, perform_update
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            remote = base / "remote.git"
+            work_a = base / "work_a"
+            work_b = base / "work_b"
+
+            subprocess.run(["git", "init", "--bare", "-b", "main", str(remote)], check=True, capture_output=True)
+            subprocess.run(["git", "clone", str(remote), str(work_a)], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(work_a), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(work_a), "config", "user.name", "Test"], check=True)
+            (work_a / "hello.txt").write_text("v1\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(work_a), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(work_a), "commit", "-m", "v1"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(work_a), "push", "-u", "origin", "main"], check=True, capture_output=True)
+
+            # Clone work_b at v1
+            subprocess.run(["git", "clone", str(remote), str(work_b)], check=True, capture_output=True)
+
+            # Push v2 from work_a
+            (work_a / "hello.txt").write_text("v2\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(work_a), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(work_a), "commit", "-m", "feat: v2 update"], check=True, capture_output=True)
+            subprocess.run(["git", "-C", str(work_a), "push", "origin", "main"], check=True, capture_output=True)
+
+            # Check for updates in work_b
+            chk = check_for_updates(repo_root=work_b, branch="main")
+            self.assertTrue(chk.update_available)
+            self.assertEqual(chk.behind_count, 1)
+            self.assertEqual(chk.latest_message, "feat: v2 update")
+
+            # Perform update in work_b
+            res = perform_update(repo_root=work_b, branch="main")
+            self.assertTrue(res["updated"])
+            self.assertEqual((work_b / "hello.txt").read_text(encoding="utf-8"), "v2\n")
+
+            # Second check should report up to date
+            chk2 = check_for_updates(repo_root=work_b, branch="main")
+            self.assertFalse(chk2.update_available)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,8 +5,27 @@ SKT **에이닷올 (`https://all.adot.ai`)** 을 macOS, Linux, Windows 터미널
 
 ## 설치 (macOS / Linux / Windows)
 
+### 1) GitHub 설치 스크립트 (권장 — Private 레포 지원)
+
+`gh auth login` 상태이거나 `GH_TOKEN`(또는 `GITHUB_TOKEN`) 환경변수가 있으면 프라이빗 레포에서도 그대로 설치됩니다.
+
+- **macOS / Linux**:
 ```bash
-# 표준 패키지 설치 (Windows에서는 adot.exe, macOS/Linux에서는 adot 자동 생성)
+gh api repos/hjun1052/adot-cli/contents/scripts/install.sh -H "Accept: application/vnd.github.raw" | bash
+# 또는 클론 후 직접 실행:
+./scripts/install.sh
+```
+
+- **Windows (PowerShell)**:
+```powershell
+gh api repos/hjun1052/adot-cli/contents/scripts/install.ps1 -H "Accept: application/vnd.github.raw" | Invoke-Expression
+# 또는 클론 후 직접 실행:
+.\scripts\install.ps1
+```
+
+### 2) Python 패키지 설치 (`pip` / `pipx` / `uv`)
+
+```bash
 pip install -e .
 # 또는 pipx / uv 사용 시:
 # pipx install .
@@ -16,6 +35,19 @@ pip install -e .
 설치 없이 바로 실행하려면:
 - macOS / Linux: `./bin/adot` 또는 `python3 -m adot_cli`
 - Windows (PowerShell / CMD): `.\bin\adot.cmd` 또는 `python -m adot_cli`
+
+## 자동 업데이트 (`adot update`)
+
+```bash
+adot update --check   # 최신 커밋 존재 여부만 확인
+adot update           # git pull --ff-only 적용 (백그라운드 서비스 실행 중이면 자동 재시작)
+adot update --force   # 로컬 변경 무시하고 원격 main으로 강제 동기화
+```
+
+- 대화형 REPL(`adot`) 실행 시 24시간마다 한 번 최신 업데이트를 자동 확인해 알림을 표시합니다.
+- 환경변수:
+  - `ADOT_AUTO_UPDATE=1`: 새 버전 감지 시 자동 업데이트 적용
+  - `ADOT_NO_UPDATE_CHECK=1`: 자동 업데이트 확인 비활성화
 
 ## 주요 기능
 

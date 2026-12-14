@@ -31,8 +31,23 @@ from .service import (
     uninstall_service,
     write_clipboard,
 )
+from .updater import DEFAULT_BRANCH, check_for_updates, maybe_check_update_notice, perform_update
 
-SUBCOMMANDS = {"chat", "list", "ls", "history", "rename", "delete", "rm", "auth", "note", "download", "serve", "service"}
+SUBCOMMANDS = {
+    "chat",
+    "list",
+    "ls",
+    "history",
+    "rename",
+    "delete",
+    "rm",
+    "auth",
+    "note",
+    "download",
+    "serve",
+    "service",
+    "update",
+}
 
 
 _WIN_ANSI_ENABLED: Optional[bool] = None
@@ -560,6 +575,59 @@ def _handle_service(rest: List[str]) -> int:
     return 1
 
 
+def _handle_update(rest: List[str]) -> int:
+    p = argparse.ArgumentParser(
+        prog="adot update",
+        description="GitHub 저장소에서 최신 버전 확인 및 업데이트",
+    )
+    p.add_argument("--check", action="store_true", help="업데이트 여부만 확인 (적용 안 함)")
+    p.add_argument("--force", action="store_true", help="로컬 변경 무시하고 원격 브랜치로 강제 동기화")
+    p.add_argument("--branch", default=DEFAULT_BRANCH, help=f"대상 브랜치 (기본값: {DEFAULT_BRANCH})")
+    p.add_argument("--repo", default=None, help="GitHub 저장소 (예: hjun1052/adot-cli)")
+    ns = p.parse_args(rest)
+
+    if ns.check:
+        res = check_for_updates(repo=ns.repo, branch=ns.branch)
+        if res.error:
+            print(f"오류: {res.error}", file=sys.stderr)
+            return 1
+        local_s = (res.local_sha or "unknown")[:7]
+        remote_s = (res.remote_sha or "unknown")[:7]
+        print(f"저장소      : {res.repo} ({res.branch})")
+        print(f"현재 커밋   : {local_s}")
+        print(f"최신 커밋   : {remote_s}")
+        if res.update_available:
+            print(_c(f"업데이트 가능 ({res.behind_count}개 커밋 뒤처짐): {res.latest_message}", "32", sys.stdout))
+            print("`adot update` 명령으로 업데이트할 수 있습니다.")
+        else:
+            print("이미 최신 버전입니다.")
+        return 0
+
+    try:
+        info = perform_update(branch=ns.branch, force=ns.force)
+    except RuntimeError as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 1
+
+    if not info["updated"]:
+        print(f"이미 최신 버전입니다 ({info['new_sha']}).")
+        return 0
+
+    print(_c(f"업데이트 완료: {info['old_sha']} -> {info['new_sha']}", "32", sys.stdout))
+    for line in info["commits"]:
+        print(f"  - {line}")
+
+    # Restart background service if it is currently running
+    st = service_status()
+    if st.get("running"):
+        try:
+            start_service()
+            print(_c("실행 중인 백그라운드 서비스(adot serve)를 자동 재시작했습니다.", "36", sys.stdout))
+        except RuntimeError as exc:
+            print(f"백그라운드 서비스 재시작 실패 (수동 재시작 필요): {exc}", file=sys.stderr)
+    return 0
+
+
 def _export_conversation_markdown(client: AdotClient, conv_id: str, dest: Path) -> Path:
     msgs = list(reversed(client.list_messages(conv_id)))
     lines: List[str] = [f"# 에이닷올 대화 기록 (`{conv_id}`)\n"]
@@ -589,6 +657,9 @@ def _run_repl(
     me = client.ensure_session()
     mode_label = "로그인 세션" if me.get("authenticated") else "익명 세션"
     print(_c(f"에이닷올 CLI v{__version__}", "1;36", sys.stdout) + f" ({mode_label})")
+    notice = maybe_check_update_notice(client)
+    if notice:
+        print(_c(f"↑ {notice}", "33", sys.stdout))
     print(_c("명령어: /new /attach /copy /save /download /history /list /use /rename /delete /status /help /exit", "2", sys.stdout))
     if conversation_id:
         print(_c(f"이어서 대화 중: {conversation_id}", "2", sys.stdout))
@@ -898,6 +969,8 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
             return _handle_auth(client, ns)
         if sub == "service":
             return _handle_service(rest)
+        if sub == "update":
+            return _handle_update(rest)
         if sub == "serve":
             p = argparse.ArgumentParser(
                 prog="adot serve",
