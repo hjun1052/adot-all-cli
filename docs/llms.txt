@@ -1,0 +1,25 @@
+# adot-all-cli
+
+> Unofficial, educational zero-dependency Python 3.9+ CLI, local OpenAI-compatible proxy server, and MCP server for SKT A.ll (`all.adot.ai`).
+
+- Website (Korean): https://hjun1052.github.io/adot-all-cli/
+- Website (English): https://hjun1052.github.io/adot-all-cli/en/
+- GitHub Repository: https://github.com/hjun1052/adot-all-cli
+- License: MIT
+- Platforms: macOS, Linux, Windows (Python 3.9+, 0 external dependencies)
+
+## Core Capabilities
+
+1. **Terminal CLI (`adot`)**: Instant Korean AI chat with live web search via anonymous guest sessions, interactive REPL, stdin pipes (`git diff | adot -p commit`), `@file` glob mentions, `.adot.md` project context, and shell command generator (`adot cmd`).
+2. **Local OpenAI-Compatible Server (`adot serve`)**: Exposes `http://127.0.0.1:8787/v1` with `/v1/chat/completions`, `/v1/responses`, RFC 9112 chunked SSE streaming, `stream_options.include_usage`, Tool Calling (`tools`), JSON Mode (`response_format`), automatic multi-turn session pinning, and built-in `/ui` dashboard. Compatible with Python `openai` SDK, Open WebUI, Cursor, Continue, and Cline.
+3. **Built-in MCP Server (`adot mcp`)**: JSON-RPC 2.0 stdio server exposing 6 tools (`adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show`) with one-command auto-registration (`adot mcp install`) for Claude Desktop, Cursor, Claude Code, Codex CLI, and Antigravity.
+4. **Notes, Files & Coding Loop**: Read/search A.ll Notes (`adot note`), attach PDF/images/HWP files (`adot -f`, login required), and run an experimental test-driven coding loop (`adot code`).
+
+## Quick Install
+
+- macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash`
+- Windows (PowerShell): `irm https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.ps1 | iex`
+
+## Disclaimer
+
+This is an unofficial personal educational project with no affiliation to SK Telecom (SKT) or A.ll.

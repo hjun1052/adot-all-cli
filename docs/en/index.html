@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>adot-all-cli: Zero-Dependency CLI, OpenAI Proxy &amp; MCP Server for all.adot.ai</title>
+  <meta name="description" content="Unofficial educational Python 3.9+ zero-dependency CLI, local OpenAI-compatible API proxy (/v1), and stdio MCP server for SKT A.ll (all.adot.ai) on macOS, Linux, and Windows.">
+  <meta name="keywords" content="adot-all-cli, adot cli, all.adot.ai, OpenAI compatible proxy, MCP server, Claude Desktop MCP, Cursor OpenAI compatible, Python stdlib, Korean AI CLI">
+  <meta name="author" content="hjun1052">
+  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
+  <meta name="theme-color" content="#f7f9fc">
+
+  <link rel="canonical" href="https://hjun1052.github.io/adot-all-cli/en/">
+  <link rel="alternate" hreflang="ko" href="https://hjun1052.github.io/adot-all-cli/">
+  <link rel="alternate" hreflang="en" href="https://hjun1052.github.io/adot-all-cli/en/">
+  <link rel="alternate" hreflang="x-default" href="https://hjun1052.github.io/adot-all-cli/">
+  <link rel="icon" href="../assets/favicon.svg" type="image/svg+xml">
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="adot-all-cli">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="ko_KR">
+  <meta property="og:url" content="https://hjun1052.github.io/adot-all-cli/en/">
+  <meta property="og:title" content="adot-all-cli: CLI, OpenAI-Compatible Proxy &amp; MCP Server">
+  <meta property="og:description" content="Zero-dependency Python 3.9+ bridge exposing all.adot.ai as a terminal CLI, local OpenAI /v1 server, and MCP server.">
+  <meta property="og:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="adot-all-cli terminal CLI, OpenAI proxy, and MCP server preview">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="adot-all-cli: CLI, OpenAI Proxy &amp; MCP Server">
+  <meta name="twitter:description" content="Zero-dependency Python 3.9+ CLI, local OpenAI proxy, and MCP server for all.adot.ai.">
+  <meta name="twitter:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png">
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/css/page.css">
+
+  <!-- Structured Data (JSON-LD) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "name": "adot-all-cli",
+        "url": "https://hjun1052.github.io/adot-all-cli/en/",
+        "inLanguage": "en"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "adot-all-cli",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Linux, Windows",
+        "softwareVersion": "0.1.0",
+        "programmingLanguage": "Python",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://hjun1052.github.io/adot-all-cli/en/",
+        "codeRepository": "https://github.com/hjun1052/adot-all-cli",
+        "description": "Unofficial educational zero-dependency Python 3.9+ CLI, local OpenAI-compatible proxy server, and stdio MCP server for all.adot.ai.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Does it work without login or an API key?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. By default it creates and persists an anonymous guest session so terminal chat, streaming, live Korean web search, the local OpenAI proxy, and MCP tools work immediately. File uploads and A.ll Notes require importing an authenticated session cookie."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I connect OpenAI SDK, Open WebUI, or Cursor?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Run adot serve --port 8787 and set your OpenAI-compatible Base URL to http://127.0.0.1:8787/v1 with model adot-all. Supports /v1/chat/completions, /v1/responses, chunked SSE streaming, Tool Calling, and JSON Mode."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I register the MCP server in Claude Desktop or Codex?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Run adot mcp install. It detects installed MCP clients including Claude Desktop, Cursor, Claude Code, Codex CLI, and Antigravity, preserving existing config entries."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="./" aria-label="adot-all-cli Home">
+        <img class="brand-mark" src="../assets/favicon.svg" alt="" width="24" height="24">
+        <span>adot-all-cli</span>
+      </a>
+
+      <div class="nav-search">
+        <div class="search-wrap">
+          <label class="visually-hidden" for="page-search">Filter commands, endpoints, and FAQ</label>
+          <input id="page-search" class="search-input" type="search" placeholder="Filter commands, endpoints, FAQ (e.g. mcp, /v1, note)" data-page-search autocomplete="off">
+        </div>
+      </div>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="nav-link" href="#workflows">Workflows</a>
+        <a class="nav-link" href="#endpoints">API Spec</a>
+        <a class="nav-link" href="#faq">FAQ</a>
+        <a class="nav-link" href="../" hreflang="ko">한국어</a>
+        <a class="nav-link" href="https://github.com/hjun1052/adot-all-cli" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <h1 id="hero-heading" class="hero-title">CLI, OpenAI proxy, and MCP for all.adot.ai</h1>
+          <p class="lead hero-lead">Zero-dependency Python 3.9+ CLI, local OpenAI proxy, and stdio MCP server.</p>
+
+          <div class="cut install-box">
+            <div class="install-row">
+              <div class="tray" role="group" aria-label="Select install command by OS">
+                <button type="button" class="key key--compact" data-os-tab aria-pressed="true" data-cmd="curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash">macOS / Linux</button>
+                <button type="button" class="key key--compact" data-os-tab aria-pressed="false" data-cmd="irm https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.ps1 | iex">Windows</button>
+                <button type="button" class="key key--compact" data-os-tab aria-pressed="false" data-cmd="pip install git+https://github.com/hjun1052/adot-all-cli.git">pip</button>
+              </div>
+              <span class="copy-feedback" data-os-feedback aria-live="polite"></span>
+            </div>
+
+            <div class="install-cmd">
+              <code data-os-cmd>curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash</code>
+            </div>
+
+            <div class="hero-actions">
+              <button type="button" class="key key--primary" data-copy-os data-copied="Copied to clipboard" data-failed="Select and copy manually">Copy install command</button>
+              <a class="key" href="https://github.com/hjun1052/adot-all-cli" rel="noopener noreferrer">View on GitHub</a>
+            </div>
+          </div>
+
+          <p class="notice-line">Unofficial educational project. Not affiliated with SK Telecom or A.ll.</p>
+        </div>
+
+        <div class="cut graphite" aria-label="Quick start session example">
+          <div class="pane-head">
+            <span class="pane-label">Quick start session</span>
+            <button type="button" class="key key--compact" data-copy-target="hero-snippet" data-copied="Copied">Copy</button>
+          </div>
+          <pre id="hero-snippet" class="pane-body"><span class="com"># 1) Instant Korean live web search in terminal</span>
+<span class="tok">$</span> adot "What is the weather in Seoul today?"
+
+<span class="com"># 2) Pipe git diff into a commit preset</span>
+<span class="tok">$</span> git diff | adot -p commit
+
+<span class="com"># 3) Local OpenAI-compatible gateway + /ui dashboard</span>
+<span class="tok">$</span> adot serve --port 8787
+Listening on http://127.0.0.1:8787/v1
+
+<span class="com"># 4) One-command MCP registration</span>
+<span class="tok">$</span> adot mcp install</pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="workflows" class="section" aria-labelledby="workflows-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="workflows-heading">Four workflows in one binary</h2>
+          <p class="section-desc">Run chat, local OpenAI endpoints, MCP tools, or Notes from one CLI.</p>
+        </div>
+
+        <div class="switcher-layout">
+          <div class="workflow-copy">
+            <div class="tray" role="tablist" aria-label="Workflow selector">
+              <button type="button" class="key key--compact" role="tab" aria-selected="true" data-wf-tab="cli">CLI &amp; Pipes</button>
+              <button type="button" class="key key--compact" role="tab" aria-selected="false" data-wf-tab="openai">OpenAI Server</button>
+              <button type="button" class="key key--compact" role="tab" aria-selected="false" data-wf-tab="mcp">MCP Server</button>
+              <button type="button" class="key key--compact" role="tab" aria-selected="false" data-wf-tab="notes">Notes &amp; Files</button>
+            </div>
+
+            <div data-wf-panel="cli">
+              <h3>Terminal workflow</h3>
+              <ul class="workflow-list">
+                <li>Interactive REPL and one-shot queries with streaming ANSI Markdown output.</li>
+                <li>Supports <code class=\"mono\">@file</code> glob mentions, stdin pipes, presets, and <code class=\"mono\">.adot.md</code> project context.</li>
+                <li>Generates OS-aware shell commands with <code class=\"mono\">adot cmd</code> before execution or copy.</li>
+              </ul>
+            </div>
+
+            <div data-wf-panel="openai" hidden>
+              <h3>Local OpenAI-compatible gateway</h3>
+              <ul class="workflow-list">
+                <li>Implements <code class=\"mono\">/v1/chat/completions</code> and <code class=\"mono\">/v1/responses</code> with RFC 9112 chunked SSE streaming.</li>
+                <li>Supports Tool Calling (<code class=\"mono\">tools</code>), JSON Mode (<code class=\"mono\">response_format</code>), and multi-turn session pinning.</li>
+                <li>Drop-in compatible with Python <code class=\"mono\">openai</code> SDK, Open WebUI, Cursor, Continue, and Cline.</li>
+              </ul>
+            </div>
+
+            <div data-wf-panel="mcp" hidden>
+              <h3>Zero-dep stdio MCP server</h3>
+              <ul class="workflow-list">
+                <li>Pure JSON-RPC 2.0 stdio transport with zero external runtime dependencies.</li>
+                <li><code class=\"mono\">adot mcp install</code> auto-registers in Claude Desktop, Cursor, Claude Code, Codex, and Antigravity.</li>
+                <li>Exposes 6 tools for live web-backed chat, conversation history, and A.ll Notes search.</li>
+              </ul>
+            </div>
+
+            <div data-wf-panel="notes" hidden>
+              <h3>Notes, attachments, and coding loop</h3>
+              <ul class="workflow-list">
+                <li>Import an authenticated browser session via <code class=\"mono\">adot auth import-curl --clipboard</code>.</li>
+                <li>Search A.ll Notes transcripts and attach PDF, HWP, DOCX, or images via <code class=\"mono\">adot -f</code>.</li>
+                <li>Includes an experimental test-driven coding loop (<code class=\"mono\">adot code</code>).</li>
+              </ul>
+            </div>
+          </div>
+
+          <div>
+            <div class="cut graphite" data-wf-panel="cli">
+              <div class="pane-head">
+                <span class="pane-label">CLI, pipes, and presets</span>
+                <button type="button" class="key key--compact" data-copy-target="wf-code-cli" data-copied="Copied">Copy</button>
+              </div>
+              <pre id="wf-code-cli" class="pane-body"><span class="tok">$</span> adot -p review @adot_cli/server.py
+<span class="tok">$</span> git diff | adot -p commit
+<span class="tok">$</span> adot cmd "find process listening on port 8787"
+<span class="tok">$</span> adot export -o chat.html</pre>
+            </div>
+
+            <div class="cut graphite" data-wf-panel="openai" hidden>
+              <div class="pane-head">
+                <span class="pane-label">Python openai SDK</span>
+                <button type="button" class="key key--compact" data-copy-target="wf-code-openai" data-copied="Copied">Copy</button>
+              </div>
+              <pre id="wf-code-openai" class="pane-body"><span class="tok">from</span> openai <span class="tok">import</span> OpenAI
+
+client = OpenAI(
+    base_url=<span class="tok">"http://127.0.0.1:8787/v1"</span>,
+    api_key=<span class="tok">"not-needed"</span>,
+)
+resp = client.chat.completions.create(
+    model=<span class="tok">"adot-all"</span>,
+    messages=[{<span class="tok">"role"</span>: <span class="tok">"user"</span>, <span class="tok">"content"</span>: <span class="tok">"Summarize today's tech news"</span>}],
+)
+print(resp.choices[0].message.content)</pre>
+            </div>
+
+            <div class="cut graphite" data-wf-panel="mcp" hidden>
+              <div class="pane-head">
+                <span class="pane-label">MCP auto-registration</span>
+                <button type="button" class="key key--compact" data-copy-target="wf-code-mcp" data-copied="Copied">Copy</button>
+              </div>
+              <pre id="wf-code-mcp" class="pane-body"><span class="tok">$</span> adot mcp install
+<span class="tok">$</span> adot mcp status
+
+{
+  <span class="tok">"mcpServers"</span>: {
+    <span class="tok">"adot-all"</span>: { <span class="tok">"command"</span>: <span class="tok">"adot"</span>, <span class="tok">"args"</span>: [<span class="tok">"mcp"</span>] }
+  }
+}</pre>
+            </div>
+
+            <div class="cut graphite" data-wf-panel="notes" hidden>
+              <div class="pane-head">
+                <span class="pane-label">Notes &amp; file uploads (login required)</span>
+                <button type="button" class="key key--compact" data-copy-target="wf-code-notes" data-copied="Copied">Copy</button>
+              </div>
+              <pre id="wf-code-notes" class="pane-body"><span class="tok">$</span> adot auth import-curl --clipboard
+<span class="tok">$</span> adot note search "sprint"
+<span class="tok">$</span> adot -f report.pdf "Summarize key takeaways"</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="endpoints" class="section section--paper-2" aria-labelledby="endpoints-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="endpoints-heading">API &amp; capability ledger</h2>
+          <p class="section-desc">Supported local endpoints, MCP tools, and session requirements.</p>
+        </div>
+
+        <div class="table-wrap">
+          <table class="api-table">
+            <thead>
+              <tr>
+                <th scope="col">Surface</th>
+                <th scope="col">Endpoint / Command</th>
+                <th scope="col">Capabilities</th>
+                <th scope="col">Session</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="is-featured" data-searchable>
+                <td>OpenAI Chat</td>
+                <td class="mono">POST /v1/chat/completions</td>
+                <td>Chunked SSE streaming, stream_options.include_usage, tools, JSON Mode, multi-turn pinning</td>
+                <td>Guest OK</td>
+              </tr>
+              <tr data-searchable>
+                <td>OpenAI Responses</td>
+                <td class="mono">POST /v1/responses</td>
+                <td>Responses API streaming and previous_response_id chaining</td>
+                <td>Guest OK</td>
+              </tr>
+              <tr data-searchable>
+                <td>Models &amp; UI</td>
+                <td class="mono">GET /v1/models, /health, /ui</td>
+                <td>Model listing, health check, built-in local dashboard</td>
+                <td>Guest OK</td>
+              </tr>
+              <tr data-searchable>
+                <td>MCP Chat Tools</td>
+                <td class="mono">adot_chat, adot_list_conversations, adot_get_history</td>
+                <td>Live Korean web-backed chat and history retrieval for AI clients</td>
+                <td>Guest OK</td>
+              </tr>
+              <tr data-searchable>
+                <td>MCP Note Tools</td>
+                <td class="mono">adot_note_list, adot_note_search, adot_note_show</td>
+                <td>Query and inspect A.ll Notes inside MCP-enabled editors</td>
+                <td>Login required</td>
+              </tr>
+              <tr data-searchable>
+                <td>Files &amp; Notes</td>
+                <td class="mono">adot -f, adot note, adot download</td>
+                <td>Upload PDF/HWP/DOCX/images and download generated assets</td>
+                <td>Login required</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="search-empty" data-search-empty hidden>No matching items found.</p>
+      </div>
+    </section>
+
+    <section id="faq" class="section" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="section-head">
+          <h2 id="faq-heading">Frequently asked questions</h2>
+          <p class="section-desc">Key details on setup, compatibility, and scope.</p>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item" open data-searchable>
+            <summary>Does it work without login or an API key?</summary>
+            <div class="faq-answer">
+              <p>Yes. Anonymous guest sessions work immediately for chat, live Korean search, the local OpenAI proxy, and MCP tools. Uploads and Notes require a logged-in session cookie.</p>
+            </div>
+          </details>
+
+          <details class="faq-item" data-searchable>
+            <summary>How do I connect OpenAI SDK, Open WebUI, or Cursor?</summary>
+            <div class="faq-answer">
+              <p>Run <code class=\"mono\">adot serve --port 8787</code> and set your OpenAI-compatible Base URL to <code class=\"mono\">http://127.0.0.1:8787/v1</code> with model <code class=\"mono\">adot-all</code>. Any placeholder API key works unless you enable <code class=\"mono\">--api-key</code>.</p>
+            </div>
+          </details>
+
+          <details class="faq-item" data-searchable>
+            <summary>How do I register the MCP server in Claude Desktop or Codex?</summary>
+            <div class="faq-answer">
+              <p>Run <code class=\"mono\">adot mcp install</code>. It detects installed MCP clients including Claude Desktop, Cursor, Claude Code, Codex CLI, and Antigravity, preserving existing config entries.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container colophon">
+      <div class="footer-meta">
+        <strong class="brand">adot-all-cli</strong>
+        <p>MIT License. Unofficial, personal educational project with no affiliation, endorsement, or sponsorship from SK Telecom (SKT) or A.ll.</p>
+        <p>Will be taken down immediately upon rights-holder request.</p>
+      </div>
+
+      <div class="footer-links">
+        <a class="nav-link" href="https://github.com/hjun1052/adot-all-cli" rel="noopener noreferrer">GitHub</a>
+        <a class="nav-link" href="https://github.com/hjun1052/adot-all-cli/releases" rel="noopener noreferrer">Releases</a>
+        <a class="nav-link" href="../llms.txt">llms.txt</a>
+        <a class="nav-link" href="../" hreflang="ko">한국어</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../assets/js/site.js" defer></script>
+</body>
+</html>

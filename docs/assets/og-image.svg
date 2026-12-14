@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <rect width="1200" height="630" fill="#f7f9fc"/>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.2" fill="#d3dceb"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+
+  <!-- Left header block -->
+  <rect x="72" y="72" width="56" height="56" rx="12" fill="#181c2b"/>
+  <path d="M87 90L99 100L87 110" stroke="#3b6ef6" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M104 110H115" stroke="#eef1f8" stroke-width="4.5" stroke-linecap="round"/>
+
+  <text x="148" y="111" fill="#1b2238" font-family="system-ui, -apple-system, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.8">adot-all-cli</text>
+
+  <text x="72" y="218" fill="#1b2238" font-family="system-ui, -apple-system, sans-serif" font-size="60" font-weight="700" letter-spacing="-1.6">
+    <tspan x="72" dy="0">CLI, OpenAI Proxy,</tspan>
+    <tspan x="72" dy="74">and MCP Server</tspan>
+  </text>
+
+  <text x="72" y="360" fill="#46516b" font-family="system-ui, -apple-system, sans-serif" font-size="25" font-weight="400">
+    <tspan x="72" dy="0">Zero-dependency Python 3.9+ bridge for all.adot.ai</tspan>
+    <tspan x="72" dy="38">macOS / Linux / Windows / Claude Desktop / Cursor</tspan>
+  </text>
+
+  <!-- Right graphite pane -->
+  <rect x="680" y="112" width="448" height="406" rx="12" fill="#181c2b" stroke="#2c334a" stroke-width="2"/>
+  <rect x="680" y="112" width="448" height="44" rx="12" fill="#23293d"/>
+  <rect x="680" y="144" width="448" height="12" fill="#23293d"/>
+  <text x="704" y="140" fill="#95a0bd" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16">terminal / local gateway</text>
+
+  <text x="704" y="198" fill="#eef1f8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18">
+    <tspan x="704" dy="0" fill="#7da7ff">$ adot "오늘 서울 날씨 어때?"</tspan>
+    <tspan x="704" dy="32" fill="#95a0bd">오늘 서울은 맑고 6.8도예요.</tspan>
+    <tspan x="704" dy="46" fill="#7da7ff">$ adot serve --port 8787</tspan>
+    <tspan x="704" dy="32" fill="#95a0bd">OpenAI API at 127.0.0.1:8787/v1</tspan>
+    <tspan x="704" dy="46" fill="#7da7ff">$ adot mcp install</tspan>
+    <tspan x="704" dy="32" fill="#95a0bd">Registered Claude, Cursor, Codex</tspan>
+    <tspan x="704" dy="46" fill="#7da7ff">$ git diff | adot -p commit</tspan>
+    <tspan x="704" dy="32" fill="#95a0bd">feat: add streaming proxy</tspan>
+  </text>
+
+  <!-- Footer strip -->
+  <line x1="72" y1="548" x2="1128" y2="548" stroke="#d5dde9" stroke-width="1.5"/>
+  <text x="72" y="586" fill="#5e6a85" font-family="system-ui, -apple-system, sans-serif" font-size="20">github.com/hjun1052/adot-all-cli</text>
+  <text x="1128" y="586" text-anchor="end" fill="#2b5ce6" font-family="system-ui, -apple-system, sans-serif" font-size="20" font-weight="600">Unofficial Educational Project</text>
+</svg>
