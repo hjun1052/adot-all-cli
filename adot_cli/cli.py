@@ -23,6 +23,7 @@ except ImportError:
 
 from . import __version__
 from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, ChatResult, get_default_config_dir
+from .coder import FileEdit, run_coding_loop
 from .markdown import StreamingMarkdownRenderer
 from .mcp_server import (
     get_mcp_client_targets,
@@ -64,6 +65,7 @@ SUBCOMMANDS = {
     "preset",
     "cmd",
     "export",
+    "code",
 }
 
 BUILTIN_PRESETS: Dict[str, str] = {
@@ -770,6 +772,91 @@ def _clean_generated_command(raw: str) -> str:
     return cmd
 
 
+def _handle_code(rest: List[str]) -> int:
+    p = argparse.ArgumentParser(
+        prog="adot code",
+        description="ADA 스타일 코딩 하네스: 코드 생성 -> Diff 미리보기/적용 -> 테스트 검증 -> 실패 시 자가 수정 루프",
+    )
+    p.add_argument("--cwd", default=".", help="작업 디렉터리 (기본값: 현재 폴더)")
+    p.add_argument("-t", "--test", dest="test_cmd", default=None, help="자동 검증 명령 (예: 'python3 -m unittest -v')")
+    p.add_argument("-f", "--file", dest="context_files", action="append", default=[], help="참고할 기존 파일 경로 (반복 지정 가능)")
+    p.add_argument("--max-turns", type=int, default=4, help="최대 자가 수정 턴 수 (기본값: 4)")
+    p.add_argument("-y", "--yes", action="store_true", help="확인 없이 파일 변경 자동 적용")
+    p.add_argument("--plan", action="store_true", help="코드 작성 전 파일 구조/인터페이스 먼저 설계")
+    p.add_argument("--no-context", action="store_true", help=".adot.md 자동 주입 비활성화")
+    p.add_argument("--agent", default=DEFAULT_AGENT_ID, help=f"에이전트 ID (기본값: {DEFAULT_AGENT_ID})")
+    p.add_argument("task", nargs="+", help="구현할 기능 또는 수정 요청")
+    ns = p.parse_args(rest)
+
+    work_dir = Path(ns.cwd).expanduser().resolve()
+    task_text = " ".join(ns.task).strip()
+    ctx_files: List[Path] = [Path(fp).expanduser() for fp in ns.context_files]
+
+    # Also resolve any @file mentions inside task_text into context_files
+    for m in _FILE_MENTION_RE.finditer(task_text):
+        raw_p = m.group(1).rstrip(".,;:!?)")
+        if "*" in raw_p or "?" in raw_p:
+            for gm in sorted(glob.glob(os.path.expanduser(raw_p), recursive=True))[:10]:
+                cand = Path(gm)
+                if cand.is_file() and cand not in ctx_files:
+                    ctx_files.append(cand)
+        else:
+            cand = Path(raw_p).expanduser()
+            if not cand.is_absolute():
+                cand = work_dir / cand
+            if cand.is_file() and cand not in ctx_files:
+                ctx_files.append(cand)
+
+    proj_ctx_text: Optional[str] = None
+    if not ns.no_context:
+        found = find_project_context(work_dir)
+        if found:
+            proj_ctx_text = found[1]
+
+    client = AdotClient()
+    use_color = _use_color(sys.stdout)
+
+    def _on_status(msg: str) -> None:
+        print(msg, flush=True)
+
+    def _on_confirm(edits: List[FileEdit]) -> str:
+        if not sys.stdin.isatty():
+            return "y"
+        try:
+            ans = input(_c("[y] 적용 / [a] 이후 모두 자동 적용 / [n] 취소 (기본 y): ", "1;33", sys.stdout)).strip().lower()
+            return ans or "y"
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return "n"
+
+    result = run_coding_loop(
+        client=client,
+        task=task_text,
+        work_dir=work_dir,
+        test_cmd=ns.test_cmd,
+        context_files=ctx_files or None,
+        project_context=proj_ctx_text,
+        max_turns=max(1, ns.max_turns),
+        auto_approve=ns.yes,
+        plan_first=ns.plan,
+        agent_id=ns.agent,
+        use_color=use_color,
+        on_status=_on_status,
+        on_confirm=_on_confirm,
+    )
+
+    print()
+    if result.written_files:
+        print(_c(f"생성/수정된 파일 ({len(result.written_files)}개): {', '.join(result.written_files)}", "1;32", sys.stdout))
+    if result.test_passed is True:
+        print(_c(f"최종 결과: 테스트 통과 (총 {result.turns}턴)", "1;32", sys.stdout))
+        return 0
+    if result.test_passed is False:
+        print(_c(f"최종 결과: {result.turns}턴 후에도 테스트 실패", "1;31", sys.stderr), file=sys.stderr)
+        return 1
+    return 0 if result.written_files else 1
+
+
 def _handle_cmd(rest: List[str]) -> int:
     p = argparse.ArgumentParser(
         prog="adot cmd",
@@ -1440,6 +1527,8 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
             return _handle_preset(rest)
         if sub == "cmd":
             return _handle_cmd(rest)
+        if sub == "code":
+            return _handle_code(rest)
         if sub == "export":
             return _handle_export(rest)
         if sub == "mcp":

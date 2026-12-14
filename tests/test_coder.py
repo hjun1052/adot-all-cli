@@ -1,0 +1,109 @@
+"""Unit tests for adot_cli.coder (ADA-style code-block coding harness)."""
+
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from adot_cli.client import ChatResult
+from adot_cli.coder import parse_file_edits, render_diff, run_coding_loop
+
+
+class TestCoderHarness(unittest.TestCase):
+    def test_parse_full_file_and_search_replace_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+
+            resp = (
+                "### FILE: hello.txt\n"
+                "```text\n"
+                "hi there\n"
+                "```\n\n"
+                "### PATCH: calc.py\n"
+                "```diff\n"
+                "<<<<<<< SEARCH\n"
+                "    return a - b\n"
+                "=======\n"
+                "    return a + b\n"
+                ">>>>>>> REPLACE\n"
+                "```\n"
+            )
+            edits = parse_file_edits(resp, work)
+            self.assertEqual(len(edits), 2)
+            self.assertIsNone(edits[0].error)
+            self.assertEqual(edits[0].rel_path, "hello.txt")
+            self.assertEqual(edits[0].new_content, "hi there\n")
+            self.assertIsNone(edits[1].error)
+            self.assertIn("return a + b", edits[1].new_content)
+            self.assertIn("+    return a + b", render_diff(edits[1]))
+
+    def test_blocks_path_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            edits = parse_file_edits("### FILE: ../evil.txt\n```text\nboom\n```", work)
+            self.assertEqual(len(edits), 1)
+            self.assertIsNotNone(edits[0].error)
+
+    def test_self_healing_loop_fixes_failing_test(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            fake_client = mock.MagicMock()
+
+            turn1 = ChatResult(
+                dialog_id="d1",
+                conversation_id="conv-code-1",
+                text=(
+                    "### FILE: math_util.py\n"
+                    "```python\n"
+                    "def mul(a, b):\n"
+                    "    return a + b\n"
+                    "```\n"
+                    "### FILE: test_math.py\n"
+                    "```python\n"
+                    "import unittest\n"
+                    "from math_util import mul\n"
+                    "class T(unittest.TestCase):\n"
+                    "    def test_mul(self):\n"
+                    "        self.assertEqual(mul(3, 4), 12)\n"
+                    "```\n"
+                ),
+                ended="done",
+            )
+            turn2 = ChatResult(
+                dialog_id="d2",
+                conversation_id="conv-code-1",
+                text=(
+                    "### PATCH: math_util.py\n"
+                    "```diff\n"
+                    "<<<<<<< SEARCH\n"
+                    "    return a + b\n"
+                    "=======\n"
+                    "    return a * b\n"
+                    ">>>>>>> REPLACE\n"
+                    "```\n"
+                ),
+                ended="done",
+            )
+            fake_client.chat.side_effect = [turn1, turn2]
+
+            res = run_coding_loop(
+                client=fake_client,
+                task="mul 함수와 테스트 만들어줘",
+                work_dir=work,
+                test_cmd=f'"{sys.executable}" -m unittest discover -s . -v',
+                max_turns=3,
+                auto_approve=True,
+            )
+
+            self.assertTrue(res.test_passed)
+            self.assertEqual(res.turns, 2)
+            self.assertIn("math_util.py", res.written_files)
+            self.assertIn("return a * b", (work / "math_util.py").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -20,12 +20,11 @@ $ adot "오늘 서울 날씨 어때?"
 ⋯ 날씨를 찾아보고 있어요
 오늘 서울은 맑고 기온은 6.8도예요. 🌤
 
-# 2) 파이프 · 프리셋 · @파일/글롭 멘션 · 셸 명령어 생성
+# 2) 파이프 · 프리셋 · @파일/글롭 멘션 · 셸 명령어 · 자가수정 코딩 하네스
 $ git diff | adot -p commit
 $ adot -p review @adot_cli/*.py
 $ adot cmd "최근 7일간 바뀐 10MB 이상 파일 찾아줘"
-find . -type f -mtime -7 -size +10M
-[y] 실행 / [c] 복사 / [n] 취소 (기본 n):
+$ adot code --plan --test "python3 -m unittest -v" "CSV SQL 쿼리 엔진과 테스트 만들어줘"
 
 # 3) 로컬 OpenAI 호환 서버 + 웹 대시보드 (/ui)
 $ adot serve --port 8787
