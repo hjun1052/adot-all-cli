@@ -498,6 +498,44 @@ class TestOpenAICompatServer(unittest.TestCase):
         self.assertEqual(acc_name, "bash")
         self.assertEqual(json.loads(acc_args), {"command": "echo ok"})
 
+    def test_omp_regression_guards(self) -> None:
+        from adot_cli.server import _dedupe_repetition, _FILENAME_HINT_RE, parse_tool_calls
+
+        # 1) Korean particle directly attached to filename
+        self.assertEqual(
+            _FILENAME_HINT_RE.findall("현재 폴더의 ledger.py와 test_ledger.py를 확인해줘"),
+            ["ledger.py", "test_ledger.py"],
+        )
+
+        # 2) Snippet-clobber guard & Python syntax guard
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "write",
+                    "description": "Write file",
+                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}},
+                },
+            }
+        ]
+        prior = {"test_todo.py": "\n".join(f"line_{i} = {i}" for i in range(10))}
+        # 1-line snippet must NOT clobber existing 10-line file
+        tcs, _ = parse_tool_calls("**test_todo.py**\n```python\nfrom unittest.mock import patch\n```", tools=tools, prior_files=prior)
+        self.assertEqual(tcs, [])
+        # Broken Python syntax must NOT synthesize write
+        tcs_bad, _ = parse_tool_calls("**broken.py**\n```python\ndef f(:\n    pass\n```", tools=tools)
+        self.assertEqual(tcs_bad, [])
+
+        # 3) allow_codeblock_synthesis=False stops post-OK bash loop
+        bash_tools = [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object", "properties": {"command": {"type": "string"}}}}}]
+        tcs_done, _ = parse_tool_calls("완료! ```bash\npython3 -m unittest -v\n```", tools=bash_tools, allow_codeblock_synthesis=False)
+        self.assertEqual(tcs_done, [])
+
+        # 4) Runaway repetition collapse
+        loop_text = " ".join(["clear_lines 들여쓰기와 인덱스 순서를 고쳐서 실행 가능하게 다시 써볼게요."] * 8)
+        deduped = _dedupe_repetition(loop_text)
+        self.assertLess(len(deduped), len(loop_text) // 3)
+
     def test_harness_raw_json_tool_call_fallback(self) -> None:
         from adot_cli.server import parse_tool_calls
 

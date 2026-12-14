@@ -279,9 +279,10 @@ def build_prompt_from_messages(
             trailing_tools.reverse()
             joined = "\n".join(f"---\n{t}" for t in trailing_tools)
             return (
-                f"[외부 프로그램이 읽어온 파일 및 테스트 실행 결과]\n{joined}\n\n"
-                "위 결과를 바탕으로:\n"
-                "- 오류가 있거나 수정이 필요하면 수정된 파일의 **파일명**과 전체 코드를 마크다운 코드블록(```)으로 작성하고, 필요하면 검증용 ```bash 명령도 함께 적어주세요.\n"
+                f"[외부 프로그램 실행 결과]\n{joined}\n\n"
+                "중요: 웹 검색을 하지 말고 위 결과만 보고 바로 답하세요.\n"
+                "- 에러/실패가 있으면 수정된 파일의 **파일명**과 전체 코드를 마크다운 코드블록(```)으로 출력하고, 검증용 ```bash 명령도 함께 적어주세요.\n"
+                "- 아직 테스트를 실행하지 않았으면 실행할 ```bash 명령을 출력하세요.\n"
                 "- 모든 테스트가 통과해 작업이 완료되었으면 코드블록 없이 최종 요약만 간결하게 답하세요."
             )
         for role, text in reversed(normalized):
@@ -298,9 +299,14 @@ def build_prompt_from_messages(
     sections: List[str] = []
     if system_msgs:
         sys_joined = "\n\n".join(system_msgs)
-        if compact_tools and len(sys_joined) > 1500:
-            sys_joined = sys_joined[:900].rstrip() + "\n...(중략)...\n" + sys_joined[-450:].lstrip()
-        sections.append("[시스템 지침]\n" + sys_joined)
+        if compact_tools and len(sys_joined) > 2000:
+            # Drop giant external-harness English boilerplate (e.g., omp/Cline 15KB prompts)
+            # that triggers b2c_core_agent's slow internal web-search/max-steps loop.
+            sys_joined = ""
+        elif compact_tools and len(sys_joined) > 1200:
+            sys_joined = sys_joined[:800].rstrip() + "\n...(중략)..."
+        if sys_joined:
+            sections.append("[시스템 지침]\n" + sys_joined)
 
     if len(convo_msgs) == 1:
         sections.append(convo_msgs[0][1])
@@ -347,39 +353,61 @@ def _compact_tool_signature(fn: Dict[str, Any]) -> str:
     return f"{sig} - {desc}" if desc else sig
 
 
+_CORE_HARNESS_TOOLS = {
+    "read", "read_file", "view_file",
+    "write", "write_file", "create_file", "save_file",
+    "edit", "edit_file", "replace", "replace_in_file", "patch_file",
+    "bash", "shell", "run_command", "exec", "execute",
+    "grep", "find", "glob", "ls",
+}
+
+
 def format_tools_instruction(tools: List[Dict[str, Any]], tool_choice: Any = "auto") -> str:
     """Build a non-refusal, schema-compressed system instruction for OpenAI tool calling."""
     if not tools or tool_choice == "none":
         return ""
-    specs: List[str] = []
+    forced_name = None
+    if isinstance(tool_choice, dict):
+        forced_name = ((tool_choice.get("function") or {}).get("name")) or tool_choice.get("name")
+
+    raw_fns: List[Dict[str, Any]] = []
     for t in tools:
         if not isinstance(t, dict):
             continue
         fn = t.get("function") if t.get("type") == "function" else t
-        if not isinstance(fn, dict) or not fn.get("name"):
-            continue
-        specs.append(_compact_tool_signature(fn))
+        if isinstance(fn, dict) and fn.get("name"):
+            raw_fns.append(fn)
+
+    # Heavy harnesses (omp/Cline/OpenCode) pass 15-30 tools; filter to core coding tools
+    # so b2c_core_agent stays fast and doesn't trigger slow internal web-search loops.
+    if len(raw_fns) > 6:
+        filtered = [
+            fn for fn in raw_fns
+            if str(fn["name"]).lower() in _CORE_HARNESS_TOOLS or str(fn["name"]) == forced_name
+        ]
+        if filtered:
+            raw_fns = filtered
+
+    specs = [_compact_tool_signature(fn) for fn in raw_fns]
     if not specs:
         return ""
 
     forced_note = ""
     if tool_choice == "required":
         forced_note = "반드시 위 액션 중 하나 이상을 <tool_call> 형식으로 출력해야 합니다."
-    elif isinstance(tool_choice, dict):
-        fn_name = ((tool_choice.get("function") or {}).get("name")) or tool_choice.get("name")
-        if fn_name:
-            forced_note = f'반드시 "{fn_name}" 액션을 <tool_call> 형식으로 출력해야 합니다.'
+    elif forced_name:
+        forced_note = f'반드시 "{forced_name}" 액션을 <tool_call> 형식으로 출력해야 합니다.'
 
     return (
-        "[외부 클라이언트 액션 포맷터 모드]\n"
-        "중요: 실제 파일 읽기/쓰기, 검색, 명령 실행은 모두 호출 측 외부 프로그램이 수행합니다.\n"
-        "당신은 로컬 시스템에 직접 접근하지 않으며, 외부 프로그램이 실행할 액션 JSON 문자열만 생성합니다.\n"
-        "'로컬 파일에 접근할 수 없다'고 거절하지 말고, 작업에 맞는 액션을 아래 형식으로 출력하세요.\n\n"
-        "[사용 가능한 액션 (*는 필수 파라미터)]\n"
+        "[외부 클라이언트 코딩 포맷터 모드]\n"
+        "중요 규칙:\n"
+        "1. 웹 검색을 절대 하지 말고, 즉시 간결하게 응답하세요.\n"
+        "2. 실제 파일 읽기/쓰기 및 명령 실행은 외부 프로그램이 처리합니다. 거절하지 마세요.\n"
+        "3. 파일을 작성/수정할 때는 **파일명**과 전체 코드블록(```)을, 명령 실행은 ```bash 블록을, "
+        '또는 `<tool_call>{"name": "액션이름", "arguments": {...}}</tool_call>` 형식을 바로 출력하세요.\n\n'
+        "[사용 가능한 액션 (*는 필수)]\n"
         + "\n".join(f"- {s}" for s in specs)
-        + "\n\n액션을 호출할 때는 다른 설명 없이 반드시 아래 형식으로만 출력하세요:\n"
-        '<tool_call>{"name": "액션이름", "arguments": {...}}</tool_call>\n'
-        + (f"{forced_note}\n" if forced_note else "액션이 필요 없다면 일반 텍스트로 답하세요.")
+        + ("\n" + forced_note if forced_note else "")
     )
 
 
@@ -402,7 +430,7 @@ def format_response_format_instruction(response_format: Any) -> Tuple[str, bool]
 
 _FENCED_BLOCK_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\n(.*?)```", re.DOTALL)
 _FILENAME_HINT_RE = re.compile(
-    r"(?:###\s*FILE:\s*|파일명?\s*[:：]\s*|\*\*|`|\b)([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|swift|java|c|cpp|h|sh|rb|json|yaml|yml|toml|md|html|css|sql|txt))(?=\*\*|`|\s|$|[,.:;)'\"\]])"
+    r"(?:###\s*FILE:\s*|파일명?\s*[:：]\s*|\*\*|`|\b)([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|swift|java|c|cpp|h|sh|rb|json|yaml|yml|toml|md|html|css|sql|txt))(?=\*\*|`|\s|$|[,.:;)'\"\]가-힣])"
 )
 _WRITE_TOOL_NAMES = {"write", "write_file", "create_file", "save_file", "write_to_file"}
 _EDIT_TOOL_NAMES = {"edit", "edit_file", "replace", "replace_in_file", "patch_file", "str_replace_editor"}
@@ -413,25 +441,57 @@ _SEARCH_REPLACE_RE = re.compile(
     re.DOTALL,
 )
 _BACKTICK_CMD_RE = re.compile(r"`([^`\n]{3,120})`")
+_PLAIN_TEST_CMD_RE = re.compile(
+    r"\b((?:python3?|pytest|npm|pnpm|bun|cargo|go)\s+(?:-m\s+unittest(?:\s+-v)?|test(?:\s+[^\s,.;)]+)?|[A-Za-z0-9_./-]+\.py))"
+)
 _REFUSAL_MARKERS = (
     "로컬 파일",
+    "로컬 python",
     "직접 접근",
     "직접 열어",
+    "직접 돌려",
+    "접근이 어려워",
+    "실행이 어려워",
+    "확인해 드릴 수는 없",
     "파일을 직접",
     "고칠 수는 없",
     "파일을 생성할 수 없",
     "파일을 수정할 수 없",
     "파일을 작성할 수 없",
     "직접 실행할 수 없",
+    "실행할 수는 없",
+    "열어 수정",
+    "이 채널에 없",
     "명령을 실행할 수 없",
     "명령을 실행하는 건",
     "다루는 기능이 아니",
     "대신해 드릴 수 없",
     "시스템에 접근할 수 없",
+    "최대 단계 수를 초과",
     "cannot access local",
     "cannot directly modify",
     "cannot write files",
 )
+
+
+def _dedupe_repetition(text: str) -> str:
+    """Collapse runaway sentence repetition loops from upstream B2C models."""
+    if len(text) < 240 or "```" in text:
+        return text
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    if len(parts) < 6:
+        return text
+    out: List[str] = []
+    seen_recent: List[str] = []
+    for p in parts:
+        norm = re.sub(r"\s+", " ", p.strip())
+        if len(norm) > 25 and norm in seen_recent:
+            continue
+        out.append(p)
+        seen_recent.append(norm)
+        if len(seen_recent) > 6:
+            seen_recent.pop(0)
+    return " ".join(out)
 
 
 def _is_capability_refusal(text: str) -> bool:
@@ -505,7 +565,8 @@ def _extract_read_files_from_messages(messages: Optional[List[Dict[str, Any]]]) 
                 if not isinstance(tc, dict):
                     continue
                 fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
-                if str(fn.get("name") or "").lower() in _READ_TOOL_NAMES:
+                fname_lower = str(fn.get("name") or "").lower()
+                if fname_lower in _READ_TOOL_NAMES:
                     try:
                         args = json.loads(str(fn.get("arguments") or "{}"))
                     except Exception:
@@ -513,6 +574,15 @@ def _extract_read_files_from_messages(messages: Optional[List[Dict[str, Any]]]) 
                     p = args.get("path") or args.get("file_path") or args.get("filepath") or args.get("filename")
                     if p and tc.get("id"):
                         id_to_path[str(tc["id"])] = str(p)
+                elif fname_lower in _WRITE_TOOL_NAMES:
+                    try:
+                        args = json.loads(str(fn.get("arguments") or "{}"))
+                    except Exception:
+                        args = {}
+                    p = args.get("path") or args.get("file_path") or args.get("filepath") or args.get("filename")
+                    c = args.get("content") or args.get("text") or args.get("code") or ""
+                    if p and isinstance(c, str) and c:
+                        read_contents[str(p)] = c
         elif role == "tool":
             tcid = str(m.get("tool_call_id") or "")
             if tcid in id_to_path:
@@ -600,6 +670,16 @@ def _synthesize_write_tool_call(
                     fname = user_files[idx]
 
             if fname and code.strip():
+                non_empty_lines = [ln for ln in code.splitlines() if ln.strip()]
+                # Guard 1: Never clobber a previously written/read file with a tiny 1-3 line explanation snippet
+                if len(non_empty_lines) < 4 and fname in prior and len(prior[fname].splitlines()) >= 6:
+                    continue
+                # Guard 2: Skip synthesizing obviously truncated/syntax-broken Python files
+                if fname.endswith(".py"):
+                    try:
+                        compile(code, fname, "exec")
+                    except SyntaxError:
+                        continue
                 if edit_tool_name and fname in prior and not write_tool_name:
                     diff_pair = _compute_minimal_edit(prior[fname], code)
                     if diff_pair:
@@ -654,8 +734,9 @@ def _synthesize_inspection_calls(
         rprops = rparams.get("properties") if isinstance(rparams.get("properties"), dict) else {}
         path_key = next((k for k in rprops if k.lower() in ("path", "file_path", "filepath", "filename", "file")), "path")
         seen: set = set()
+        touched_paths = {val for (_, val) in done}
         for fname in _FILENAME_HINT_RE.findall(user_hint):
-            if fname not in seen and (read_tool_name, fname) not in done:
+            if fname not in seen and fname not in touched_paths:
                 seen.add(fname)
                 calls.append(_make_tool_call(read_tool_name, {path_key: fname}))
 
@@ -666,7 +747,8 @@ def _synthesize_inspection_calls(
         bprops = bparams.get("properties") if isinstance(bparams.get("properties"), dict) else {}
         cmd_key = next((k for k in bprops if k.lower() in ("command", "cmd", "script")), "command")
         cmd_prefixes = ("python", "pytest", "npm", "pnpm", "bun", "cargo", "go ", "make", "swift", "node", "bash", "sh ", "ls", "git ")
-        for cand in _BACKTICK_CMD_RE.findall(user_hint):
+        candidates = list(_BACKTICK_CMD_RE.findall(user_hint)) + list(_PLAIN_TEST_CMD_RE.findall(user_hint))
+        for cand in candidates:
             c = cand.strip()
             if c.lower().startswith(cmd_prefixes) and (bash_tool_name, c) not in done:
                 calls.append(_make_tool_call(bash_tool_name, {cmd_key: c}))
@@ -679,8 +761,9 @@ def parse_tool_calls(
     tools: Optional[List[Dict[str, Any]]] = None,
     user_hint: str = "",
     prior_files: Optional[Dict[str, str]] = None,
+    allow_codeblock_synthesis: bool = True,
 ) -> Tuple[List[Dict[str, Any]], str]:
-    """Parse <tool_call>{...}</tool_call>, raw tool JSON, or synthesize write tool calls from code blocks."""
+    """Parse <tool_call>{...}</tool_call>, raw tool JSON, or synthesize write/edit/bash tool calls from code blocks."""
     calls: List[Dict[str, Any]] = []
     for match in _TOOL_CALL_RE.finditer(text):
         try:
@@ -720,9 +803,10 @@ def parse_tool_calls(
                 return calls, ""
 
         # Stage 3: Synthesize write / edit / bash tool_calls from markdown code blocks
-        synth = _synthesize_write_tool_call(text, tool_map, user_hint=user_hint, prior_files=prior_files)
-        if synth:
-            return synth, ""
+        if allow_codeblock_synthesis:
+            synth = _synthesize_write_tool_call(text, tool_map, user_hint=user_hint, prior_files=prior_files)
+            if synth:
+                return synth, ""
 
     return [], text
 
@@ -1110,15 +1194,10 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
     ) -> Tuple[List[Dict[str, Any]], str]:
         """Parse tool calls with 1x silent repair retry on B2C capability refusal or forced tool_choice."""
         prior_files = _extract_read_files_from_messages(messages)
-        tool_calls, remaining = parse_tool_calls(text, tools=tools, user_hint=user_hint, prior_files=prior_files)
-        if tool_calls:
-            return tool_calls, remaining
-
-        forced = tool_choice == "required" or isinstance(tool_choice, dict)
-        is_refusal = _is_capability_refusal(text)
 
         already_called: set = set()
         last_tool_failed = False
+        last_test_passed = False
         for m in messages or []:
             if isinstance(m, dict) and isinstance(m.get("tool_calls"), list):
                 for tc in m["tool_calls"]:
@@ -1135,8 +1214,24 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             last_m = messages[-1]
             if isinstance(last_m, dict) and str(last_m.get("role") or "").lower() == "tool":
                 last_txt = _extract_message_text(last_m.get("content"))
-                if any(tok in last_txt for tok in ("FAILED", "Traceback", "Error:", "exit=1", "exit=2", "AssertionError")):
+                has_err = any(tok in last_txt for tok in ("FAILED", "Traceback", "Error:", "exit=1", "exit=2", "AssertionError", "NO TESTS RAN"))
+                if has_err:
                     last_tool_failed = True
+                elif any(tok in last_txt for tok in ("\nOK", "OK\n", "passed", "Ran ")) and not has_err:
+                    last_test_passed = True
+
+        tool_calls, remaining = parse_tool_calls(
+            text,
+            tools=tools,
+            user_hint=user_hint,
+            prior_files=prior_files,
+            allow_codeblock_synthesis=not last_test_passed,
+        )
+        if tool_calls:
+            return tool_calls, remaining
+
+        forced = tool_choice == "required" or isinstance(tool_choice, dict)
+        is_refusal = _is_capability_refusal(text)
 
         # If model refused OR stopped with prose after a failing test without reading the mentioned files yet, fetch them
         if is_refusal or last_tool_failed:
@@ -1145,7 +1240,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 return insp, ""
 
         if not (forced or is_refusal):
-            return [], text
+            return [], _dedupe_repetition(text)
 
         repair_prompt = (
             "중요: 실제 파일 쓰기와 명령 실행은 당신이 아니라 외부 클라이언트 프로그램이 수행합니다. "
