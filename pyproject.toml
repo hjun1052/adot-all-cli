@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "adot-cli"
+version = "0.1.0"
+description = "Cross-platform CLI and OpenAI-compatible local server for SKT 에이닷올 (https://all.adot.ai)"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+adot = "adot_cli.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["adot_cli*"]

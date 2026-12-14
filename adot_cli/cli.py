@@ -1,0 +1,1021 @@
+"""Command-line interface and interactive REPL for https://all.adot.ai."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import sys
+import webbrowser
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+try:
+    import readline  # noqa: F401 — enables line editing & history in input()
+except ImportError:
+    pass
+
+from . import __version__
+from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, ChatResult
+from .server import DEFAULT_HOST, DEFAULT_PORT, run_server
+from .service import (
+    STDERR_LOG,
+    STDOUT_LOG,
+    extract_cookie_from_curl,
+    install_service,
+    read_clipboard,
+    service_status,
+    start_service,
+    stop_service,
+    uninstall_service,
+    write_clipboard,
+)
+
+SUBCOMMANDS = {"chat", "list", "ls", "history", "rename", "delete", "rm", "auth", "note", "download", "serve", "service"}
+
+
+_WIN_ANSI_ENABLED: Optional[bool] = None
+
+
+def _configure_console() -> None:
+    """Ensure UTF-8 output and ANSI escape support on Windows/Linux/macOS."""
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+    global _WIN_ANSI_ENABLED
+    if os.name == "nt" and _WIN_ANSI_ENABLED is None:
+        _WIN_ANSI_ENABLED = False
+        if os.environ.get("WT_SESSION") or os.environ.get("ANSICON") or os.environ.get("TERM_PROGRAM"):
+            _WIN_ANSI_ENABLED = True
+        else:
+            try:
+                import ctypes
+
+                kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+                for handle_id in (-11, -12):  # STD_OUTPUT_HANDLE, STD_ERROR_HANDLE
+                    handle = kernel32.GetStdHandle(handle_id)
+                    mode = ctypes.c_uint32()
+                    if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                        # ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+                        if kernel32.SetConsoleMode(handle, mode.value | 0x0004):
+                            _WIN_ANSI_ENABLED = True
+            except Exception:
+                pass
+
+
+def _use_color(stream: Any) -> bool:
+    if os.environ.get("NO_COLOR"):
+        return False
+    if not (hasattr(stream, "isatty") and stream.isatty()):
+        return False
+    if os.name == "nt":
+        return bool(_WIN_ANSI_ENABLED)
+    return True
+
+
+def _c(text: str, code: str, stream: Any = sys.stderr) -> str:
+    if not _use_color(stream):
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+class ProgressLine:
+    """Single-line ephemeral progress indicator on stderr."""
+
+    def __init__(self, enabled: bool = True) -> None:
+        self.enabled = enabled and hasattr(sys.stderr, "isatty") and sys.stderr.isatty()
+        self._active = False
+
+    def update(self, text: str, status: str) -> None:
+        if not self.enabled:
+            return
+        if status == "done":
+            self.clear()
+            return
+        sys.stderr.write(f"\r\033[K{_c('⋯ ' + text, '2;36', sys.stderr)}")
+        sys.stderr.flush()
+        self._active = True
+
+    def clear(self) -> None:
+        if self._active:
+            sys.stderr.write("\r\033[K")
+            sys.stderr.flush()
+            self._active = False
+
+
+def _run_turn(
+    client: AdotClient,
+    prompt: str,
+    conversation_id: Optional[str],
+    agent_id: str,
+    attachments: Optional[List[Path]] = None,
+    save_images_dir: Optional[Path] = None,
+    show_progress: bool = True,
+    as_json: bool = False,
+) -> ChatResult:
+    progress = ProgressLine(enabled=show_progress and not as_json)
+    started_text = False
+
+    def on_progress(text: str, status: str) -> None:
+        if not started_text:
+            progress.update(text, status)
+
+    def on_resume(attempt: int) -> None:
+        if not started_text:
+            progress.update(f"연결이 끊겨 재연결 중이에요 ({attempt})...", "in_progress")
+
+    def on_delta(chunk: str) -> None:
+        nonlocal started_text
+        if not started_text:
+            progress.clear()
+            started_text = True
+        if not as_json:
+            sys.stdout.write(chunk)
+            sys.stdout.flush()
+
+    try:
+        result = client.chat(
+            text=prompt,
+            conversation_id=conversation_id,
+            agent_id=agent_id,
+            attachments=attachments,
+            on_delta=on_delta,
+            on_progress=on_progress,
+            on_resume=on_resume,
+        )
+    except KeyboardInterrupt:
+        progress.clear()
+        if not as_json:
+            sys.stderr.write(f"\n{_c('[취소됨]', '33', sys.stderr)}\n")
+        raise
+    finally:
+        progress.clear()
+
+    saved_image_paths: List[str] = []
+    if save_images_dir and result.images:
+        out_dir = Path(save_images_dir).expanduser()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for idx, img in enumerate(result.images, 1):
+            target_ref = img.get("drive_file_id") or img.get("url") or ""
+            if not target_ref:
+                continue
+            fname = img.get("name") or f"adot_image_{idx}.png"
+            try:
+                saved = client.download_file(target_ref, out_dir / fname)
+                saved_image_paths.append(str(saved))
+            except AdotAPIError as exc:
+                if not as_json:
+                    sys.stderr.write(f"{_c('이미지 저장 실패:', '33', sys.stderr)} {exc}\n")
+
+    if as_json:
+        print(
+            json.dumps(
+                {
+                    "conversation_id": result.conversation_id,
+                    "dialog_id": result.dialog_id,
+                    "text": result.text,
+                    "ended": result.ended,
+                    "error": result.error,
+                    "sources": result.sources,
+                    "images": result.images,
+                    "saved_images": saved_image_paths,
+                    "cards": result.cards,
+                    "resumed_count": result.resumed_count,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return result
+
+    if started_text and not result.text.endswith("\n"):
+        sys.stdout.write("\n")
+        sys.stdout.flush()
+
+    if result.cards:
+        sys.stdout.write("\n")
+        for card in result.cards:
+            hdr = card.get("title") or card.get("template_id") or "카드"
+            sys.stdout.write(f"{_c('[카드]', '1;35', sys.stdout)} {hdr}\n")
+            if card.get("description"):
+                sys.stdout.write(f"  {card['description']}\n")
+            if card.get("buttons"):
+                btns = " | ".join(f"[{b}]" for b in card["buttons"])
+                sys.stdout.write(f"  {_c('선택지:', '2', sys.stdout)} {btns}\n")
+        sys.stdout.flush()
+
+    if result.images:
+        sys.stdout.write("\n")
+        sys.stdout.write(_c("생성된 이미지:", "1;36", sys.stdout) + "\n")
+        for idx, img in enumerate(result.images, 1):
+            label = img.get("name") or img.get("drive_file_id") or f"image-{idx}"
+            sys.stdout.write(f"  [{idx}] {label} - {img['url']}\n")
+        if saved_image_paths:
+            sys.stdout.write(_c("저장된 경로:", "32", sys.stdout) + "\n")
+            for p in saved_image_paths:
+                sys.stdout.write(f"  - {p}\n")
+        sys.stdout.flush()
+
+    if result.sources:
+        sys.stdout.write("\n")
+        sys.stdout.write(_c("참고 링크:", "2", sys.stdout) + "\n")
+        for idx, src in enumerate(result.sources, 1):
+            sys.stdout.write(f"  [{idx}] {src['title']} - {src['url']}\n")
+        sys.stdout.flush()
+
+    if result.error:
+        sys.stderr.write(f"{_c('오류:', '31', sys.stderr)} {result.error}\n")
+    elif not started_text and not result.sources and not result.images and not result.cards:
+        sys.stderr.write(
+            f"{_c('안내:', '33', sys.stderr)} 텍스트 응답이 없습니다 (웹 전용 카드 응답일 수 있습니다).\n"
+        )
+
+    return result
+
+
+# ------------------------------------------------------------------
+# Subcommand handlers
+# ------------------------------------------------------------------
+
+
+def _print_conversations(client: AdotClient, agent_id: str, limit: int = 20) -> List[Dict[str, Any]]:
+    server_resp = client.list_conversations(agent_id=agent_id, limit=limit)
+    items: List[Dict[str, Any]] = server_resp.get("items") or []
+    state = client.load_state()
+    last_id = state.get("last_conversation_id")
+
+    if items:
+        print(_c("서버 대화 목록:", "1;36", sys.stdout))
+        for idx, item in enumerate(items, 1):
+            cid = item.get("id", "")
+            title = (item.get("title") or "").strip() or "새로운 대화"
+            ts = (item.get("last_message_at") or item.get("created_at") or "")[:19].replace("T", " ")
+            mark = _c("*", "32", sys.stdout) if cid == last_id else " "
+            print(f" {mark} {idx:2d}. {title}  {_c(cid, '2', sys.stdout)}  {_c(ts, '2', sys.stdout)}")
+        return items
+
+    recents: List[Dict[str, Any]] = state.get("recent_conversations", [])[:limit]
+    if not recents:
+        print("저장된 대화가 없습니다.")
+        return []
+
+    print(_c("최근 로컬 대화 목록 (익명 세션은 서버 목록 대신 로컬 기록을 표시합니다):", "1;36", sys.stdout))
+    for idx, item in enumerate(recents, 1):
+        cid = item.get("id", "")
+        title = (item.get("title") or "").strip() or "새로운 대화"
+        ts = item.get("updated_at") or ""
+        mark = _c("*", "32", sys.stdout) if cid == last_id else " "
+        print(f" {mark} {idx:2d}. {title}  {_c(cid, '2', sys.stdout)}  {_c(ts, '2', sys.stdout)}")
+    return recents
+
+
+def _print_history(client: AdotClient, conv_id: str) -> None:
+    msgs = client.list_messages(conv_id)
+    # API returns newest first; reverse to chronological order
+    msgs = list(reversed(msgs))
+    printed = 0
+    for m in msgs:
+        role = m.get("role")
+        content = m.get("content") or []
+        texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+        text = "\n".join(t for t in texts if t).strip()
+        if not text:
+            continue
+        label = _c("나", "1;34", sys.stdout) if role == "user" else _c("에이닷올", "1;32", sys.stdout)
+        print(f"{label}: {text}\n")
+        printed += 1
+    if printed == 0:
+        print("표시할 메시지가 없습니다.")
+
+
+def _print_auth_status(client: AdotClient) -> None:
+    me = client.ensure_session()
+    auth_type = me.get("authentication_type", "NONE")
+    authenticated = bool(me.get("authenticated"))
+    anonymous = bool(me.get("anonymous"))
+    print(f"서비스 URL : {client.base_url}")
+    print(f"인증 상태  : {'로그인됨' if authenticated else ('익명 세션 (게스트)' if anonymous else '미인증')}")
+    print(f"인증 타입  : {auth_type}")
+    if authenticated:
+        sub = ((me.get("introspection") or {}).get("ext") or {}).get("usr") or me.get("sub")
+        if sub:
+            print(f"사용자 ID  : {sub}")
+    print(f"쿠키 파일  : {client.cookie_path}")
+
+
+def _handle_auth(client: AdotClient, args: argparse.Namespace) -> int:
+    action = args.auth_action or "status"
+    if action == "status":
+        _print_auth_status(client)
+        return 0
+    if action == "logout":
+        client.clear_session()
+        print("세션 쿠키를 삭제했습니다. 다음 실행 시 새 익명 세션이 자동 생성됩니다.")
+        return 0
+    if action == "login":
+        login_url = f"{client.base_url}/login"
+        print(f"브라우저에서 로그인 페이지를 엽니다: {login_url}")
+        print("로그인 완료 후 개발자 도구(Network 탭 -> /api/me 요청 우클릭 -> Copy as cURL)를 복사한 뒤")
+        print("아래 명령만 실행하면 쿠키가 자동 등록됩니다:")
+        print("  adot auth import-curl --clipboard")
+        print("(또는 Cookie 헤더만 직접 등록: adot auth set-cookie 'SESSION=...; DEVICE_SERIAL_NUMBER=...')")
+        try:
+            webbrowser.open(login_url)
+        except Exception:
+            pass
+        return 0
+    if action == "import-curl":
+        raw_input = args.cookie
+        if getattr(args, "clipboard", False):
+            try:
+                raw_input = read_clipboard()
+            except RuntimeError as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
+        elif not raw_input:
+            if not sys.stdin.isatty():
+                raw_input = sys.stdin.read()
+            else:
+                print("브라우저에서 복사한 cURL 명령을 붙여넣고 Ctrl+D를 누르세요:")
+                raw_input = sys.stdin.read()
+        cookie_val = extract_cookie_from_curl(raw_input or "")
+        if not cookie_val:
+            print("입력에서 Cookie 헤더를 찾지 못했습니다. Copy as cURL 내용을 확인해 주세요.", file=sys.stderr)
+            return 1
+        me = client.set_raw_cookie_header(cookie_val)
+        print("cURL에서 쿠키를 추출해 저장했습니다.")
+        _print_auth_status(client)
+        return 0 if (me.get("authenticated") or me.get("anonymous")) else 1
+    if action == "set-cookie":
+        raw_cookie = args.cookie
+        if not raw_cookie:
+            if not sys.stdin.isatty():
+                raw_cookie = sys.stdin.read().strip()
+            else:
+                raw_cookie = input("Cookie 헤더 값을 붙여넣으세요: ").strip()
+        if not raw_cookie:
+            print("쿠키 값이 비어 있습니다.", file=sys.stderr)
+            return 1
+        me = client.set_raw_cookie_header(raw_cookie)
+        print("쿠키를 저장했습니다.")
+        _print_auth_status(client)
+        return 0 if (me.get("authenticated") or me.get("anonymous")) else 1
+    print(f"알 수 없는 auth 명령: {action}", file=sys.stderr)
+    return 1
+
+
+def _handle_note(client: AdotClient, rest: List[str]) -> int:
+    p = argparse.ArgumentParser(prog="adot note", description="에이닷올 노트 조회 및 검색 (로그인 필요)")
+    sub = p.add_subparsers(dest="note_cmd")
+
+    p_list = sub.add_parser("list", help="노트 목록 조회")
+    p_list.add_argument("--page", type=int, default=0)
+    p_list.add_argument("--size", type=int, default=10)
+    p_list.add_argument("--json", dest="as_json", action="store_true")
+
+    p_show = sub.add_parser("show", help="노트 상세 및 요약 보기")
+    p_show.add_argument("note_id", help="노트 ID")
+    p_show.add_argument("--json", dest="as_json", action="store_true")
+
+    p_tr = sub.add_parser("transcript", help="노트 전체 녹취록 보기")
+    p_tr.add_argument("note_id", help="노트 ID")
+    p_tr.add_argument("--json", dest="as_json", action="store_true")
+
+    p_search = sub.add_parser("search", help="노트 검색")
+    p_search.add_argument("query", nargs="+", help="검색어")
+    p_search.add_argument("--json", dest="as_json", action="store_true")
+
+    p_folders = sub.add_parser("folders", help="노트 폴더 목록")
+    p_folders.add_argument("--json", dest="as_json", action="store_true")
+
+    p_quota = sub.add_parser("quota", help="노트 사용량 조회")
+    p_quota.add_argument("--json", dest="as_json", action="store_true")
+
+    ns = p.parse_args(rest or ["list"])
+    cmd = ns.note_cmd or "list"
+    as_json = getattr(ns, "as_json", False)
+
+    if cmd == "list":
+        res = client.list_notes(page=ns.page, size=ns.size)
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        data = res.get("data") if isinstance(res, dict) else res
+        items = (
+            data.get("content") or data.get("notes") or data.get("items") or []
+            if isinstance(data, dict)
+            else (data if isinstance(data, list) else [])
+        )
+        if not items:
+            print("저장된 노트가 없습니다.")
+            return 0
+        for idx, item in enumerate(items, 1):
+            nid = item.get("noteId") or item.get("id") or ""
+            title = item.get("title") or "제목 없음"
+            created = str(item.get("createdAt") or item.get("createdDate") or "")[:19].replace("T", " ")
+            print(f" {idx:2d}. {title}  {_c(str(nid), '2', sys.stdout)}  {_c(created, '2', sys.stdout)}")
+        return 0
+
+    if cmd == "show":
+        res = client.get_note(ns.note_id)
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        data = res.get("data") if isinstance(res, dict) and "data" in res else res
+        if not isinstance(data, dict):
+            print(data)
+            return 0
+        print(_c(str(data.get("title") or "제목 없음"), "1;36", sys.stdout))
+        reports = data.get("reports") or []
+        if isinstance(reports, list) and reports:
+            for rep in reports:
+                if isinstance(rep, dict) and rep.get("content"):
+                    rtype = rep.get("reportType") or "요약"
+                    print(f"\n{_c(f'[{rtype}]', '1;32', sys.stdout)}\n{rep['content']}")
+        elif data.get("summary"):
+            print(f"\n{data['summary']}")
+        else:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+
+    if cmd == "transcript":
+        res = client.get_note_transcript(ns.note_id)
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        data = res.get("data") if isinstance(res, dict) and "data" in res else res
+        if isinstance(data, list):
+            for entry in data:
+                if isinstance(entry, dict):
+                    speaker = entry.get("speakerName") or entry.get("speaker") or ""
+                    text = entry.get("content") or entry.get("text") or ""
+                    prefix = f"{_c(str(speaker), '1;34', sys.stdout)}: " if speaker else ""
+                    print(f"{prefix}{text}")
+        else:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+
+    if cmd == "search":
+        q = " ".join(ns.query)
+        res = client.search_notes(q)
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    if cmd == "folders":
+        res = client.list_note_folders()
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        data = res.get("data") if isinstance(res, dict) and "data" in res else res
+        if isinstance(data, list):
+            for f in data:
+                if isinstance(f, dict):
+                    print(f"- {f.get('name') or f.get('folderName') or f} ({f.get('folderId') or f.get('id') or ''})")
+        else:
+            print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+
+    if cmd == "quota":
+        res = client.get_note_quota()
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+
+    return 1
+
+
+def _handle_service(rest: List[str]) -> int:
+    p = argparse.ArgumentParser(
+        prog="adot service",
+        description="백그라운드 상시 실행 관리 (macOS launchd / Linux systemd --user / Windows 작업 스케줄러)",
+    )
+    sub = p.add_subparsers(dest="svc_cmd")
+
+    p_inst = sub.add_parser("install", help="백그라운드 서비스 등록 및 즉시 시작")
+    p_inst.add_argument("--host", default=DEFAULT_HOST)
+    p_inst.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p_inst.add_argument("--api-key", default=None)
+
+    sub.add_parser("uninstall", help="백그라운드 서비스 중지 및 제거")
+    sub.add_parser("start", help="등록된 서비스 시작/재시작")
+    sub.add_parser("stop", help="실행 중인 서비스 중지")
+    sub.add_parser("status", help="서비스 상태 확인")
+    p_logs = sub.add_parser("logs", help="서비스 로그 보기")
+    p_logs.add_argument("-n", "--lines", type=int, default=40)
+
+    ns = p.parse_args(rest or ["status"])
+    cmd = ns.svc_cmd or "status"
+    adot_bin = Path(__file__).resolve().parent.parent / "bin" / "adot"
+
+    try:
+        if cmd == "install":
+            plist = install_service(adot_bin=adot_bin, host=ns.host, port=ns.port, api_key=ns.api_key)
+            print(f"백그라운드 서비스를 등록하고 시작했습니다: {plist}")
+            print(f"  - 엔드포인트: http://{ns.host}:{ns.port}/v1")
+            print(f"  - 로그 확인 : adot service logs")
+            return 0
+        if cmd == "uninstall":
+            removed = uninstall_service()
+            print("백그라운드 서비스를 제거했습니다." if removed else "등록된 서비스가 없습니다.")
+            return 0
+        if cmd == "start":
+            start_service()
+            print("서비스를 시작했습니다.")
+            return 0
+        if cmd == "stop":
+            stop_service()
+            print("서비스를 중지했습니다.")
+            return 0
+        if cmd == "status":
+            st = service_status()
+            print(f"플랫폼      : {st['backend']}")
+            print(f"서비스 라벨 : {st['label']}")
+            print(f"등록 여부   : {'등록됨' if st['installed'] else '미등록'}")
+            pid_suffix = f" (PID {st['pid']})" if st.get("pid") else ""
+            print(f"실행 상태   : {'실행 중' + pid_suffix if st['running'] else '중지됨'}")
+            print(f"설정 경로   : {st['config_path']}")
+            print(f"로그 파일   : {st['stdout_log']}")
+            return 0
+        if cmd == "logs":
+            for label, path in [("stdout", STDOUT_LOG), ("stderr", STDERR_LOG)]:
+                if path.exists():
+                    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if lines:
+                        print(_c(f"=== {label}: {path} ===", "1;36", sys.stdout))
+                        print("\n".join(lines[-ns.lines :]))
+            if not STDOUT_LOG.exists() and not STDERR_LOG.exists():
+                print("아직 생성된 서비스 로그가 없습니다.")
+            return 0
+    except RuntimeError as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 1
+    return 1
+
+
+def _export_conversation_markdown(client: AdotClient, conv_id: str, dest: Path) -> Path:
+    msgs = list(reversed(client.list_messages(conv_id)))
+    lines: List[str] = [f"# 에이닷올 대화 기록 (`{conv_id}`)\n"]
+    for m in msgs:
+        role = m.get("role")
+        content = m.get("content") or []
+        texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+        text = "\n".join(t for t in texts if t).strip()
+        if not text:
+            continue
+        heading = "## 나" if role == "user" else "## 에이닷올"
+        lines.append(f"{heading}\n\n{text}\n")
+    out = dest.expanduser()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines), encoding="utf-8")
+    return out
+
+
+def _run_repl(
+    client: AdotClient,
+    conversation_id: Optional[str],
+    agent_id: str,
+    show_progress: bool,
+    save_images_dir: Optional[Path] = None,
+    system_prompt: Optional[str] = None,
+) -> int:
+    me = client.ensure_session()
+    mode_label = "로그인 세션" if me.get("authenticated") else "익명 세션"
+    print(_c(f"에이닷올 CLI v{__version__}", "1;36", sys.stdout) + f" ({mode_label})")
+    print(_c("명령어: /new /attach /copy /save /download /history /list /use /rename /delete /status /help /exit", "2", sys.stdout))
+    if conversation_id:
+        print(_c(f"이어서 대화 중: {conversation_id}", "2", sys.stdout))
+    print()
+
+    cached_list: List[Dict[str, Any]] = []
+    last_answer = ""
+    sent_system = False
+
+    while True:
+        try:
+            prompt = input(_c("you> ", "1;34", sys.stdout)).strip()
+        except EOFError:
+            print()
+            break
+        except KeyboardInterrupt:
+            print()
+            continue
+
+        if not prompt:
+            continue
+
+        if prompt.startswith("/"):
+            parts = prompt.split(maxsplit=1)
+            cmd = parts[0].lower()
+            arg = parts[1].strip() if len(parts) > 1 else ""
+
+            if cmd in ("/exit", "/quit", "/q"):
+                break
+            elif cmd == "/help":
+                print(
+                    "  /new                     새 대화 시작\n"
+                    "  /attach <파일> [질문]     파일/이미지 첨부 후 질문 (로그인 필요)\n"
+                    "  /copy                    직전 답변을 클립보드(pbcopy)에 복사\n"
+                    "  /save <파일.md>          현재 대화를 마크다운 파일로 저장\n"
+                    "  /download <ID> [경로]     드라이브 파일 다운로드\n"
+                    "  /history                 현재 대화 기록 보기\n"
+                    "  /list                    대화 목록 보기\n"
+                    "  /use <번호|ID>           목록 번호 또는 대화 ID로 전환\n"
+                    "  /rename <제목>           현재 대화 제목 변경\n"
+                    "  /delete [ID]             대화 삭제 (생략 시 현재 대화)\n"
+                    "  /status                  인증/세션 상태 보기\n"
+                    "  /exit                    종료"
+                )
+            elif cmd == "/copy":
+                if not last_answer:
+                    print("복사할 직전 답변이 없습니다.")
+                else:
+                    try:
+                        write_clipboard(last_answer)
+                        print(_c("직전 답변을 클립보드에 복사했습니다.", "32", sys.stdout))
+                    except RuntimeError as exc:
+                        print(f"클립보드 복사 실패: {exc}", file=sys.stderr)
+            elif cmd == "/save":
+                if not conversation_id or not arg:
+                    print("사용법: /save <파일경로.md> (대화가 시작된 상태에서 사용)")
+                else:
+                    try:
+                        saved = _export_conversation_markdown(client, conversation_id, Path(arg))
+                        print(_c(f"대화 기록 저장 완료: {saved}", "32", sys.stdout))
+                    except AdotAPIError as exc:
+                        print(f"저장 실패: {exc}", file=sys.stderr)
+            elif cmd == "/attach":
+                if not arg:
+                    print("사용법: /attach <파일경로> [질문]")
+                    continue
+                try:
+                    tokens = shlex.split(arg, posix=(os.name != "nt"))
+                except ValueError:
+                    tokens = arg.split(maxsplit=1)
+                file_path = Path(tokens[0].strip('"').strip("'"))
+                attach_prompt = " ".join(tokens[1:]).strip()
+                try:
+                    res = _run_turn(
+                        client=client,
+                        prompt=attach_prompt,
+                        conversation_id=conversation_id,
+                        agent_id=agent_id,
+                        attachments=[file_path],
+                        save_images_dir=save_images_dir,
+                        show_progress=show_progress,
+                        as_json=False,
+                    )
+                    conversation_id = res.conversation_id
+                except KeyboardInterrupt:
+                    pass
+                except AdotAPIError as exc:
+                    print(f"{_c('오류:', '31', sys.stderr)} {exc}", file=sys.stderr)
+            elif cmd == "/download":
+                if not arg:
+                    print("사용법: /download <drive_file_id|URL> [저장경로]")
+                    continue
+                tokens = arg.split(maxsplit=1)
+                ref = tokens[0]
+                dest = Path(tokens[1]) if len(tokens) > 1 else Path.cwd()
+                try:
+                    saved = client.download_file(ref, dest)
+                    print(_c(f"저장 완료: {saved}", "32", sys.stdout))
+                except AdotAPIError as exc:
+                    print(f"{_c('다운로드 실패:', '31', sys.stderr)} {exc}", file=sys.stderr)
+            elif cmd == "/new":
+                conversation_id = None
+                sent_system = False
+                print(_c("새 대화를 시작합니다.", "32", sys.stdout))
+            elif cmd == "/status":
+                _print_auth_status(client)
+                print(f"현재 대화  : {conversation_id or '(새 대화)'}")
+            elif cmd == "/list":
+                cached_list = _print_conversations(client, agent_id=agent_id)
+            elif cmd == "/use":
+                if not arg:
+                    print("사용법: /use <번호|대화ID>")
+                    continue
+                if arg.isdigit():
+                    idx = int(arg) - 1
+                    if not cached_list:
+                        cached_list = _print_conversations(client, agent_id=agent_id)
+                    if 0 <= idx < len(cached_list):
+                        conversation_id = cached_list[idx]["id"]
+                        print(_c(f"대화 전환됨: {conversation_id}", "32", sys.stdout))
+                    else:
+                        print("유효하지 않은 번호입니다.")
+                else:
+                    conversation_id = arg
+                    print(_c(f"대화 전환됨: {conversation_id}", "32", sys.stdout))
+            elif cmd == "/history":
+                if not conversation_id:
+                    print("아직 시작된 대화가 없습니다.")
+                else:
+                    _print_history(client, conversation_id)
+            elif cmd == "/rename":
+                if not conversation_id or not arg:
+                    print("사용법: /rename <새 제목> (대화가 시작된 상태에서 사용)")
+                else:
+                    try:
+                        client.rename_conversation(conversation_id, arg)
+                        client.record_local_conversation(conversation_id, title=arg, agent_id=agent_id)
+                        print(_c(f"제목이 변경되었습니다: {arg}", "32", sys.stdout))
+                    except AdotAPIError as exc:
+                        print(f"제목 변경 실패: {exc}", file=sys.stderr)
+            elif cmd == "/delete":
+                target = arg or conversation_id
+                if not target:
+                    print("삭제할 대화가 없습니다.")
+                else:
+                    try:
+                        client.delete_conversations([target], agent_id=agent_id)
+                        if target == conversation_id:
+                            conversation_id = None
+                        print(_c(f"삭제되었습니다: {target}", "32", sys.stdout))
+                    except AdotAPIError as exc:
+                        print(f"삭제 실패: {exc}", file=sys.stderr)
+            else:
+                print(f"알 수 없는 명령어: {cmd} (/help 로 확인)")
+            print()
+            continue
+
+        turn_prompt = prompt
+        if system_prompt and not sent_system and not conversation_id:
+            turn_prompt = f"[시스템 지침]\n{system_prompt}\n\n[질문]\n{prompt}"
+            sent_system = True
+
+        try:
+            res = _run_turn(
+                client=client,
+                prompt=turn_prompt,
+                conversation_id=conversation_id,
+                agent_id=agent_id,
+                save_images_dir=save_images_dir,
+                show_progress=show_progress,
+                as_json=False,
+            )
+            conversation_id = res.conversation_id
+            if res.text:
+                last_answer = res.text
+        except KeyboardInterrupt:
+            pass
+        except AdotAPIError as exc:
+            print(f"{_c('API 오류:', '31', sys.stderr)} {exc}", file=sys.stderr)
+        print()
+
+    return 0
+
+
+# ------------------------------------------------------------------
+# Entry point & argument parsing
+# ------------------------------------------------------------------
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="adot",
+        description="SKT 에이닷올 (https://all.adot.ai) CLI",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "사용 예시:\n"
+            "  adot                                  대화형 REPL 시작\n"
+            '  adot "오늘 서울 날씨 어때?"             단발성 질문\n'
+            '  adot -c "내일은 어때?"                  직전 대화 이어서 질문\n'
+            '  adot -f report.pdf "핵심만 요약해줘"    파일/이미지 첨부 (로그인 필요)\n'
+            '  adot --save-images ./out "고양이 그려줘" 생성 이미지 자동 저장\n'
+            '  cat note.txt | adot "요약해줘"          표준입력 파이프 연동\n'
+            "  adot serve --port 8787                OpenAI 호환 로컬 API 서버 실행\n"
+            "  adot list / history / download / note  대화·파일·노트 관리\n"
+            "  adot auth status                      세션/인증 상태 확인\n"
+        ),
+    )
+    parser.add_argument("-v", "--version", action="version", version=f"adot-cli {__version__}")
+    parser.add_argument("-c", "--continue", dest="cont", action="store_true", help="직전 대화를 이어서 진행")
+    parser.add_argument("-s", "--system", dest="system_prompt", help="시스템 지침 프롬프트 지정")
+    parser.add_argument("--conv", dest="conv_id", help="사용할 대화 ID 지정")
+    parser.add_argument(
+        "-f",
+        "--attach",
+        dest="attachments",
+        action="append",
+        default=[],
+        help="첨부할 파일/이미지 경로 (반복 지정 가능, 로그인 필요)",
+    )
+    parser.add_argument("--save-images", dest="save_images_dir", help="생성된 이미지를 저장할 디렉터리")
+    parser.add_argument("--agent", default=DEFAULT_AGENT_ID, help=f"에이전트 ID (기본값: {DEFAULT_AGENT_ID})")
+    parser.add_argument("--no-progress", action="store_true", help="진행 상태 메시지 숨김")
+    parser.add_argument("--json", dest="as_json", action="store_true", help="JSON 형식으로 결과 출력")
+    parser.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
+    parser.add_argument("prompt", nargs="*", help="질문 내용 또는 서브커맨드 (chat, serve, list, history, rename, delete, note, download, auth)")
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    _configure_console()
+    try:
+        return _main_inner(argv)
+    except BrokenPipeError:
+        # Clean exit when piped to head/less/etc.
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except OSError:
+            pass
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except AdotAPIError as exc:
+        print(f"오류: {exc}", file=sys.stderr)
+        return 1
+
+
+def _main_inner(argv: Optional[List[str]] = None) -> int:
+    args_list = list(sys.argv[1:] if argv is None else argv)
+
+    # Dispatch explicit subcommands before the default prompt parser
+    if args_list and args_list[0] in SUBCOMMANDS:
+        sub = args_list[0]
+        rest = args_list[1:]
+        if sub in ("list", "ls"):
+            p = argparse.ArgumentParser(prog="adot list", description="대화 목록 조회")
+            p.add_argument("-n", "--limit", type=int, default=20, help="최대 개수")
+            p.add_argument("--agent", default=DEFAULT_AGENT_ID)
+            ns = p.parse_args(rest)
+            client = AdotClient()
+            _print_conversations(client, agent_id=ns.agent, limit=ns.limit)
+            return 0
+        if sub == "history":
+            p = argparse.ArgumentParser(prog="adot history", description="대화 내역 조회")
+            p.add_argument("conv_id", nargs="?", help="대화 ID (생략 시 마지막 대화)")
+            ns = p.parse_args(rest)
+            client = AdotClient()
+            cid = ns.conv_id or client.get_last_conversation_id()
+            if not cid:
+                print("조회할 대화 ID가 없습니다. 먼저 대화를 시작하거나 ID를 지정하세요.", file=sys.stderr)
+                return 1
+            _print_history(client, cid)
+            return 0
+        if sub == "rename":
+            p = argparse.ArgumentParser(prog="adot rename", description="대화 제목 변경")
+            p.add_argument("conv_id", help="대화 ID")
+            p.add_argument("title", nargs="+", help="새 제목")
+            ns = p.parse_args(rest)
+            title = " ".join(ns.title)
+            client = AdotClient()
+            client.rename_conversation(ns.conv_id, title)
+            client.record_local_conversation(ns.conv_id, title=title)
+            print(f"제목이 변경되었습니다: {title}")
+            return 0
+        if sub in ("delete", "rm"):
+            p = argparse.ArgumentParser(prog="adot delete", description="대화 삭제")
+            p.add_argument("ids", nargs="+", help="삭제할 대화 ID(들)")
+            p.add_argument("--agent", default=DEFAULT_AGENT_ID)
+            ns = p.parse_args(rest)
+            client = AdotClient()
+            client.delete_conversations(ns.ids, agent_id=ns.agent)
+            print(f"삭제 완료: {', '.join(ns.ids)}")
+            return 0
+        if sub == "auth":
+            p = argparse.ArgumentParser(prog="adot auth", description="인증/세션 관리")
+            p.add_argument(
+                "auth_action",
+                nargs="?",
+                default="status",
+                choices=["status", "login", "set-cookie", "import-curl", "logout"],
+                help="status | login | set-cookie | import-curl | logout",
+            )
+            p.add_argument("cookie", nargs="?", help="set-cookie 또는 import-curl 시 전달할 문자열")
+            p.add_argument("--clipboard", action="store_true", help="import-curl 시 클립보드(pbpaste)에서 자동 읽기")
+            ns = p.parse_args(rest)
+            client = AdotClient()
+            return _handle_auth(client, ns)
+        if sub == "service":
+            return _handle_service(rest)
+        if sub == "serve":
+            p = argparse.ArgumentParser(
+                prog="adot serve",
+                description="OpenAI 호환 로컬 HTTP API 서버 실행 (/v1/models, /v1/chat/completions)",
+            )
+            p.add_argument("--host", default=DEFAULT_HOST, help=f"바인딩 호스트 (기본값: {DEFAULT_HOST})")
+            p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"포트 번호 (기본값: {DEFAULT_PORT})")
+            p.add_argument("--api-key", default=None, help="Bearer 인증 키 (미지정 시 ADOT_API_KEY 또는 오픈)")
+            p.add_argument("--agent", default=DEFAULT_AGENT_ID, help=f"기본 에이전트 ID (기본값: {DEFAULT_AGENT_ID})")
+            p.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
+            ns = p.parse_args(rest)
+            return run_server(
+                host=ns.host,
+                port=ns.port,
+                base_url=ns.base_url,
+                default_agent_id=ns.agent,
+                api_key=ns.api_key,
+            )
+        if sub == "note":
+            client = AdotClient()
+            return _handle_note(client, rest)
+        if sub == "download":
+            p = argparse.ArgumentParser(prog="adot download", description="드라이브 파일/이미지 다운로드")
+            p.add_argument("target", help="drive_file_id 또는 전체 URL")
+            p.add_argument("-o", "--output", default=".", help="저장할 파일 또는 디렉터리 경로 (기본: 현재 폴더)")
+            ns = p.parse_args(rest)
+            client = AdotClient()
+            saved = client.download_file(ns.target, Path(ns.output))
+            print(f"저장 완료: {saved}")
+            return 0
+        if sub == "chat":
+            p = argparse.ArgumentParser(prog="adot chat", description="대화형 REPL 시작")
+            p.add_argument("-c", "--continue", dest="cont", action="store_true")
+            p.add_argument("--conv", dest="conv_id")
+            p.add_argument("--save-images", dest="save_images_dir")
+            p.add_argument("--agent", default=DEFAULT_AGENT_ID)
+            p.add_argument("--no-progress", action="store_true")
+            ns = p.parse_args(rest)
+            client = AdotClient()
+            cid = ns.conv_id or (client.get_last_conversation_id() if ns.cont else None)
+            save_dir = Path(ns.save_images_dir) if ns.save_images_dir else None
+            return _run_repl(
+                client,
+                cid,
+                agent_id=ns.agent,
+                show_progress=not ns.no_progress,
+                save_images_dir=save_dir,
+            )
+
+    parser = _build_parser()
+    ns = parser.parse_args(args_list)
+    client = AdotClient(base_url=ns.base_url)
+
+    conv_id = ns.conv_id
+    if not conv_id and ns.cont:
+        conv_id = client.get_last_conversation_id()
+
+    stdin_text = ""
+    if not sys.stdin.isatty():
+        stdin_text = sys.stdin.read().strip()
+
+    prompt_arg = " ".join(ns.prompt).strip()
+
+    attachments = [Path(p) for p in ns.attachments]
+    save_dir = Path(ns.save_images_dir) if ns.save_images_dir else None
+
+    if prompt_arg and stdin_text:
+        full_prompt = f"{prompt_arg}\n\n{stdin_text}"
+    elif prompt_arg:
+        full_prompt = prompt_arg
+    elif stdin_text:
+        full_prompt = stdin_text
+    elif attachments:
+        full_prompt = ""
+    else:
+        return _run_repl(
+            client=client,
+            conversation_id=conv_id,
+            agent_id=ns.agent,
+            show_progress=not ns.no_progress,
+            save_images_dir=save_dir,
+            system_prompt=ns.system_prompt,
+        )
+
+    if ns.system_prompt and full_prompt:
+        full_prompt = f"[시스템 지침]\n{ns.system_prompt}\n\n[질문]\n{full_prompt}"
+
+    try:
+        res = _run_turn(
+            client=client,
+            prompt=full_prompt,
+            conversation_id=conv_id,
+            agent_id=ns.agent,
+            attachments=attachments or None,
+            save_images_dir=save_dir,
+            show_progress=not ns.no_progress,
+            as_json=ns.as_json,
+        )
+        return 1 if res.error else 0
+    except AdotAPIError as exc:
+        if exc.status == 404 and ns.cont and not ns.conv_id:
+            # Saved last conversation expired; fall back to a fresh conversation
+            sys.stderr.write(
+                f"{_c('안내:', '33', sys.stderr)} 직전 대화가 만료되어 새 대화로 다시 시도합니다.\n"
+            )
+            res = _run_turn(
+                client=client,
+                prompt=full_prompt,
+                conversation_id=None,
+                agent_id=ns.agent,
+                attachments=attachments or None,
+                save_images_dir=save_dir,
+                show_progress=not ns.no_progress,
+                as_json=ns.as_json,
+            )
+            return 1 if res.error else 0
+        raise
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

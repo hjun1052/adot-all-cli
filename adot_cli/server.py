@@ -1,0 +1,1074 @@
+"""OpenAI-compatible local HTTP server for SKT 에이닷올 (https://all.adot.ai)."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import mimetypes
+import os
+import re
+import signal
+import tempfile
+import threading
+import time
+import uuid
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8787
+MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024  # 64 MB
+
+MODEL_TO_AGENT: Dict[str, str] = {
+    "adot-all": "b2c_core_agent",
+    "b2c_core_agent": "b2c_core_agent",
+    "b2c_call_agent": "b2c_call_agent",
+}
+
+AVAILABLE_MODELS: List[Dict[str, Any]] = [
+    {"id": "adot-all", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
+    {"id": "b2c_core_agent", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
+    {"id": "b2c_call_agent", "object": "model", "created": 1735689600, "owned_by": "skt-adot-all"},
+]
+
+_DATA_URI_RE = re.compile(r"^data:([^;,]+)?;base64,(.+)$", re.DOTALL)
+_MIME_EXT_MAP: Dict[str, str] = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "application/pdf": ".pdf",
+    "application/msword": ".doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "application/x-hwp": ".hwp",
+    "application/haansofthwp": ".hwp",
+    "application/vnd.hancom.hwpx": ".hwpx",
+}
+
+
+def _extract_message_text(content: Any) -> str:
+    """Normalize OpenAI message content (string or array of content parts) to text."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: List[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type") in ("text", "input_text"):
+                t = item.get("text")
+                if isinstance(t, str):
+                    parts.append(t)
+        return "\n".join(parts)
+    return ""
+
+
+def _decode_data_uri(value: str, fallback_mime: str = "application/octet-stream") -> Tuple[str, bytes]:
+    """Decode a data:<mime>;base64,<data> URI or raw base64 string."""
+    m = _DATA_URI_RE.match(value.strip())
+    if m:
+        mime = (m.group(1) or fallback_mime).strip().lower()
+        b64 = m.group(2).strip()
+        return mime, base64.b64decode(b64)
+    return fallback_mime, base64.b64decode(value.strip())
+
+
+def extract_attachments_to_dir(
+    messages: List[Dict[str, Any]],
+    tmp_dir: Path,
+    extra_paths: Optional[List[str]] = None,
+    latest_user_only: bool = True,
+) -> List[Path]:
+    """Extract OpenAI image_url/file base64 parts and local paths into ready-to-upload Paths."""
+    paths: List[Path] = []
+    if extra_paths:
+        for p in extra_paths:
+            if isinstance(p, str) and p.strip():
+                paths.append(Path(p.strip()).expanduser())
+
+    target_msgs: List[Dict[str, Any]] = []
+    if latest_user_only:
+        for m in reversed(messages):
+            if isinstance(m, dict) and str(m.get("role") or "").lower() == "user":
+                target_msgs = [m]
+                break
+    else:
+        target_msgs = [m for m in messages if isinstance(m, dict) and str(m.get("role") or "").lower() == "user"]
+
+    counter = 0
+    for msg in target_msgs:
+        content = msg.get("content")
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            itype = str(item.get("type") or "")
+
+            if itype == "image_url":
+                img_obj = item.get("image_url")
+                url = img_obj.get("url") if isinstance(img_obj, dict) else (img_obj if isinstance(img_obj, str) else "")
+                if isinstance(url, str) and url.startswith("data:"):
+                    mime, data = _decode_data_uri(url, fallback_mime="image/png")
+                    ext = _MIME_EXT_MAP.get(mime) or mimetypes.guess_extension(mime) or ".png"
+                    counter += 1
+                    out_path = tmp_dir / f"upload_{counter}{ext}"
+                    out_path.write_bytes(data)
+                    paths.append(out_path)
+
+            elif itype in ("file", "input_file"):
+                file_obj = item.get("file") if isinstance(item.get("file"), dict) else item
+                raw_data = file_obj.get("file_data") or file_obj.get("data")
+                filename = str(file_obj.get("filename") or file_obj.get("name") or "").strip()
+                if isinstance(raw_data, str) and raw_data.strip():
+                    guessed_mime = mimetypes.guess_type(filename)[0] if filename else None
+                    mime, data = _decode_data_uri(raw_data, fallback_mime=guessed_mime or "application/pdf")
+                    if not filename:
+                        ext = _MIME_EXT_MAP.get(mime) or mimetypes.guess_extension(mime) or ".pdf"
+                        counter += 1
+                        filename = f"upload_{counter}{ext}"
+                    else:
+                        filename = Path(filename).name
+                    out_path = tmp_dir / filename
+                    if out_path.exists():
+                        counter += 1
+                        out_path = tmp_dir / f"{out_path.stem}_{counter}{out_path.suffix}"
+                    out_path.write_bytes(data)
+                    paths.append(out_path)
+
+    return paths
+
+
+def _normalize_messages(messages: List[Dict[str, Any]]) -> List[Tuple[str, str]]:
+    normalized: List[Tuple[str, str]] = []
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        role = str(m.get("role") or "user").strip().lower()
+        text = _extract_message_text(m.get("content")).strip()
+        if text:
+            normalized.append((role, text))
+    return normalized
+
+
+def _hash_transcript(agent_id: str, user_key: str, turns: List[Tuple[str, str]]) -> str:
+    h = hashlib.sha256()
+    h.update(agent_id.encode("utf-8"))
+    h.update(b"\x00")
+    h.update(user_key.encode("utf-8"))
+    for role, text in turns:
+        h.update(b"\x01")
+        h.update(role.encode("utf-8"))
+        h.update(b"\x02")
+        h.update(text.encode("utf-8"))
+    return h.hexdigest()
+
+
+class ConversationSessionStore:
+    """Thread-safe LRU store mapping OpenAI message-history prefixes to all.adot.ai conversation_ids."""
+
+    def __init__(self, max_entries: int = 256) -> None:
+        self._max_entries = max_entries
+        self._lock = threading.Lock()
+        self._store: OrderedDict[str, str] = OrderedDict()
+        self._response_to_conv: OrderedDict[str, str] = OrderedDict()
+
+    def lookup_response_id(self, response_id: str) -> Optional[str]:
+        with self._lock:
+            conv_id = self._response_to_conv.get(response_id)
+            if conv_id:
+                self._response_to_conv.move_to_end(response_id)
+            return conv_id
+
+    def remember_response_id(self, response_id: str, conversation_id: str) -> None:
+        with self._lock:
+            self._response_to_conv[response_id] = conversation_id
+            self._response_to_conv.move_to_end(response_id)
+            while len(self._response_to_conv) > self._max_entries:
+                self._response_to_conv.popitem(last=False)
+
+    def lookup_prefix(
+        self, agent_id: str, user_key: str, messages: List[Dict[str, Any]]
+    ) -> Optional[str]:
+        """Look up an existing conversation_id matching all turns before the latest user message."""
+        turns = _normalize_messages(messages)
+        if len(turns) < 2:
+            return None
+        prefix = turns[:-1]
+        key = _hash_transcript(agent_id, user_key, prefix)
+        with self._lock:
+            conv_id = self._store.get(key)
+            if conv_id:
+                self._store.move_to_end(key)
+            return conv_id
+
+    def remember(
+        self,
+        agent_id: str,
+        user_key: str,
+        messages: List[Dict[str, Any]],
+        assistant_reply: str,
+        conversation_id: str,
+    ) -> None:
+        turns = _normalize_messages(messages)
+        if assistant_reply.strip():
+            turns.append(("assistant", assistant_reply.strip()))
+        key = _hash_transcript(agent_id, user_key, turns)
+        with self._lock:
+            self._store[key] = conversation_id
+            self._store.move_to_end(key)
+            while len(self._store) > self._max_entries:
+                self._store.popitem(last=False)
+
+
+def build_prompt_from_messages(
+    messages: List[Dict[str, Any]],
+    has_existing_conversation: bool = False,
+) -> str:
+    """Convert an OpenAI messages array into a prompt for all.adot.ai.
+
+    - If an existing conversation_id is reused (explicit or auto-matched), send only the latest user message.
+    - If single user turn (no system prompt), send the user message verbatim.
+    - If system prompt or multi-turn history is present, serialize cleanly so
+      stateless OpenAI SDK clients keep full context.
+    """
+    normalized = _normalize_messages(messages)
+    if not normalized:
+        return ""
+
+    if has_existing_conversation:
+        for role, text in reversed(normalized):
+            if role == "user":
+                return text
+        return normalized[-1][1]
+
+    system_msgs = [text for role, text in normalized if role in ("system", "developer")]
+    convo_msgs = [(role, text) for role, text in normalized if role not in ("system", "developer")]
+
+    if not system_msgs and len(convo_msgs) == 1 and convo_msgs[0][0] == "user":
+        return convo_msgs[0][1]
+
+    sections: List[str] = []
+    if system_msgs:
+        sections.append("[시스템 지침]\n" + "\n\n".join(system_msgs))
+
+    if len(convo_msgs) == 1:
+        sections.append(convo_msgs[0][1])
+    elif convo_msgs:
+        history_lines: List[str] = []
+        for role, text in convo_msgs[:-1]:
+            label = "사용자" if role == "user" else ("어시스턴트" if role == "assistant" else role)
+            history_lines.append(f"{label}: {text}")
+        if history_lines:
+            sections.append("[이전 대화]\n" + "\n".join(history_lines))
+        sections.append("[현재 질문]\n" + convo_msgs[-1][1])
+
+    return "\n\n".join(sections)
+
+
+def resolve_agent_id(model: Optional[str], default_agent_id: str = DEFAULT_AGENT_ID) -> str:
+    if not model:
+        return default_agent_id
+    return MODEL_TO_AGENT.get(model.strip(), default_agent_id)
+
+
+def _estimate_tokens(text: str) -> int:
+    return max(1, len(text) // 3) if text else 0
+
+
+class OpenAICompatServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(
+        self,
+        server_address: Tuple[str, int],
+        base_url: str = BASE_URL,
+        config_dir: Optional[Path] = None,
+        default_agent_id: str = DEFAULT_AGENT_ID,
+        api_key: Optional[str] = None,
+        client_factory: Optional[Any] = None,
+    ) -> None:
+        super().__init__(server_address, OpenAICompatHandler)
+        self.adot_base_url = base_url
+        self.adot_config_dir = config_dir
+        self.default_agent_id = default_agent_id
+        self.api_key = api_key
+        self._client_factory = client_factory
+        self._shared_client: Optional[AdotClient] = (
+            None
+            if client_factory is not None
+            else AdotClient(base_url=self.adot_base_url, config_dir=self.adot_config_dir)
+        )
+        self.session_store = ConversationSessionStore()
+
+    def make_client(self) -> AdotClient:
+        if self._client_factory is not None:
+            return self._client_factory()
+        assert self._shared_client is not None
+        return self._shared_client
+
+
+class OpenAICompatHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        ts = time.strftime("%H:%M:%S")
+        msg = format % args
+        print(f"[{ts}] {self.address_string()} {msg}", flush=True)
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    def _send_cors_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS")
+        self.send_header(
+            "Access-Control-Allow-Headers",
+            "Authorization, Content-Type, Accept, X-Requested-With, "
+            "X-Adot-Conversation-Id, OpenAI-Beta, X-Title, HTTP-Referer",
+        )
+        self.send_header("Access-Control-Expose-Headers", "X-Adot-Conversation-Id")
+
+    def _send_json(
+        self,
+        status: int,
+        payload: Dict[str, Any],
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_openai_error(
+        self,
+        status: int,
+        message: str,
+        err_type: str = "api_error",
+        code: Optional[str] = None,
+    ) -> None:
+        self._send_json(
+            status,
+            {
+                "error": {
+                    "message": message,
+                    "type": err_type,
+                    "param": None,
+                    "code": code,
+                }
+            },
+        )
+
+    def _check_auth(self) -> bool:
+        srv: OpenAICompatServer = self.server  # type: ignore[assignment]
+        if not srv.api_key:
+            return True
+        auth = self.headers.get("Authorization") or ""
+        expected = f"Bearer {srv.api_key}"
+        if auth != expected:
+            self._send_openai_error(
+                401,
+                "Invalid API key.",
+                err_type="invalid_request_error",
+                code="invalid_api_key",
+            )
+            return False
+        return True
+
+    def _read_json_body(self) -> Optional[Dict[str, Any]]:
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_openai_error(400, "Invalid Content-Length header.", "invalid_request_error")
+            return None
+        if length < 0 or length > MAX_REQUEST_BODY_BYTES:
+            self._send_openai_error(
+                413,
+                f"Request body exceeds maximum allowed size ({MAX_REQUEST_BODY_BYTES // (1024 * 1024)}MB).",
+                "invalid_request_error",
+            )
+            return None
+        raw = self.rfile.read(length) if length > 0 else b""
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except Exception as exc:
+            self._send_openai_error(400, f"Invalid JSON body: {exc}", "invalid_request_error")
+            return None
+        if not isinstance(data, dict):
+            self._send_openai_error(400, "Request body must be a JSON object.", "invalid_request_error")
+            return None
+        return data
+
+    # ------------------------------------------------------------------
+    # HTTP verbs
+    # ------------------------------------------------------------------
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._send_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_HEAD(self) -> None:
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        status = 200 if path in ("/health", "/v1/models", "/models") else 404
+        self.send_response(status)
+        self._send_cors_headers()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        if path == "/health":
+            self._send_json(200, {"status": "ok"})
+            return
+
+        if not self._check_auth():
+            return
+
+        if path in ("/v1/models", "/models"):
+            self._send_json(200, {"object": "list", "data": AVAILABLE_MODELS})
+            return
+
+        if path.startswith("/v1/models/") or path.startswith("/models/"):
+            model_id = path.rsplit("/", 1)[-1]
+            for m in AVAILABLE_MODELS:
+                if m["id"] == model_id:
+                    self._send_json(200, m)
+                    return
+            self._send_openai_error(404, f"Model '{model_id}' not found.", "invalid_request_error")
+            return
+
+        self._send_openai_error(404, f"Not found: {path}", "invalid_request_error")
+
+    def do_POST(self) -> None:
+        path = self.path.split("?", 1)[0].rstrip("/") or "/"
+        if not self._check_auth():
+            return
+
+        if path in ("/v1/responses", "/responses"):
+            self._handle_responses_endpoint()
+            return
+
+        if path not in ("/v1/chat/completions", "/chat/completions"):
+            self._send_openai_error(404, f"Not found: {path}", "invalid_request_error")
+            return
+
+        body = self._read_json_body()
+        if body is None:
+            return
+
+        messages = body.get("messages")
+        if not isinstance(messages, list) or not messages:
+            self._send_openai_error(
+                400, "'messages' must be a non-empty list.", "invalid_request_error"
+            )
+            return
+
+        srv: OpenAICompatServer = self.server  # type: ignore[assignment]
+        req_model = str(body.get("model") or "adot-all")
+        agent_id = resolve_agent_id(req_model, default_agent_id=srv.default_agent_id)
+        stream = bool(body.get("stream", False))
+        stream_opts = body.get("stream_options") if isinstance(body.get("stream_options"), dict) else {}
+        include_usage = bool(stream_opts.get("include_usage", False))
+        user_key = str(body.get("user") or "default")
+
+        explicit_conv_id = (
+            self.headers.get("X-Adot-Conversation-Id")
+            or body.get("conversation_id")
+            or None
+        )
+        if explicit_conv_id is not None:
+            explicit_conv_id = str(explicit_conv_id).strip() or None
+
+        auto_conv_id = None
+        if not explicit_conv_id:
+            auto_conv_id = srv.session_store.lookup_prefix(agent_id, user_key, messages)
+
+        conv_id = explicit_conv_id or auto_conv_id
+        extra_attach_paths = body.get("attachments") if isinstance(body.get("attachments"), list) else None
+
+        with tempfile.TemporaryDirectory(prefix="adot_srv_") as tmp_dir_str:
+            try:
+                attachments = extract_attachments_to_dir(
+                    messages,
+                    tmp_dir=Path(tmp_dir_str),
+                    extra_paths=extra_attach_paths,
+                    latest_user_only=bool(conv_id),
+                )
+            except Exception as exc:
+                self._send_openai_error(400, f"첨부 파일 디코딩 실패: {exc}", "invalid_request_error")
+                return
+
+            prompt = build_prompt_from_messages(messages, has_existing_conversation=bool(conv_id))
+            if not prompt and not attachments:
+                self._send_openai_error(
+                    400, "No text or file content found in 'messages'.", "invalid_request_error"
+                )
+                return
+
+            completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
+            created = int(time.time())
+            client = srv.make_client()
+
+            if stream:
+                self._handle_streaming_chat(
+                    client=client,
+                    messages=messages,
+                    prompt=prompt,
+                    conv_id=conv_id,
+                    is_auto_conv=bool(auto_conv_id and not explicit_conv_id),
+                    user_key=user_key,
+                    agent_id=agent_id,
+                    attachments=attachments or None,
+                    req_model=req_model,
+                    completion_id=completion_id,
+                    created=created,
+                    include_usage=include_usage,
+                )
+            else:
+                self._handle_non_streaming_chat(
+                    client=client,
+                    messages=messages,
+                    prompt=prompt,
+                    conv_id=conv_id,
+                    is_auto_conv=bool(auto_conv_id and not explicit_conv_id),
+                    user_key=user_key,
+                    agent_id=agent_id,
+                    attachments=attachments or None,
+                    req_model=req_model,
+                    completion_id=completion_id,
+                    created=created,
+                )
+
+    # ------------------------------------------------------------------
+    # Chat completion implementations
+    # ------------------------------------------------------------------
+
+    def _handle_non_streaming_chat(
+        self,
+        client: AdotClient,
+        messages: List[Dict[str, Any]],
+        prompt: str,
+        conv_id: Optional[str],
+        is_auto_conv: bool,
+        user_key: str,
+        agent_id: str,
+        attachments: Optional[List[Path]],
+        req_model: str,
+        completion_id: str,
+        created: int,
+    ) -> None:
+        srv: OpenAICompatServer = self.server  # type: ignore[assignment]
+        try:
+            result = client.chat(
+                text=prompt,
+                conversation_id=conv_id,
+                agent_id=agent_id,
+                attachments=attachments,
+            )
+        except AdotAPIError as exc:
+            # If auto-matched conversation expired (404), retry cleanly on a fresh conversation
+            if exc.status == 404 and is_auto_conv:
+                fallback_prompt = build_prompt_from_messages(messages, has_existing_conversation=False)
+                try:
+                    result = client.chat(
+                        text=fallback_prompt,
+                        conversation_id=None,
+                        agent_id=agent_id,
+                        attachments=attachments,
+                    )
+                except AdotAPIError as exc2:
+                    self._send_openai_error(exc2.status or 502, str(exc2))
+                    return
+            else:
+                self._send_openai_error(exc.status or 502, str(exc))
+                return
+        except Exception as exc:
+            self._send_openai_error(500, f"Internal error: {exc}")
+            return
+
+        if result.error and not result.text:
+            self._send_openai_error(502, result.error)
+            return
+
+        text = _append_extras_text(result.text, result.sources, result.images)
+        srv.session_store.remember(agent_id, user_key, messages, text, result.conversation_id)
+
+        prompt_tokens = _estimate_tokens(prompt)
+        completion_tokens = _estimate_tokens(text)
+
+        payload = {
+            "id": completion_id,
+            "object": "chat.completion",
+            "created": created,
+            "model": req_model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": text,
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": prompt_tokens + completion_tokens,
+            },
+        }
+        self._send_json(
+            200,
+            payload,
+            extra_headers={"X-Adot-Conversation-Id": result.conversation_id},
+        )
+
+    def _handle_streaming_chat(
+        self,
+        client: AdotClient,
+        messages: List[Dict[str, Any]],
+        prompt: str,
+        conv_id: Optional[str],
+        is_auto_conv: bool,
+        user_key: str,
+        agent_id: str,
+        attachments: Optional[List[Path]],
+        req_model: str,
+        completion_id: str,
+        created: int,
+        include_usage: bool = False,
+    ) -> None:
+        srv: OpenAICompatServer = self.server  # type: ignore[assignment]
+        # Validate auth/upload preconditions before sending 200 SSE headers
+        try:
+            me = client.ensure_session()
+            if attachments and not me.get("authenticated"):
+                raise AdotAPIError(
+                    "파일 첨부 기능은 로그인 세션이 필요합니다. "
+                    "`adot auth login` 안내에 따라 `adot auth set-cookie`로 쿠키를 등록해 주세요.",
+                    status=401,
+                )
+            if not conv_id:
+                conv = client.create_conversation(agent_id=agent_id)
+                conv_id = conv["id"]
+        except AdotAPIError as exc:
+            self._send_openai_error(exc.status or 502, str(exc))
+            return
+        except Exception as exc:
+            self._send_openai_error(500, f"Internal error: {exc}")
+            return
+
+        self.send_response(200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self.send_header("X-Accel-Buffering", "no")
+        self.send_header("X-Adot-Conversation-Id", conv_id)
+        self.end_headers()
+        self.close_connection = True
+
+        def _write_sse(obj: Any) -> None:
+            if isinstance(obj, str):
+                line = f"data: {obj}\n\n".encode("utf-8")
+            else:
+                line = f"data: {json.dumps(obj, ensure_ascii=False)}\n\n".encode("utf-8")
+            self.wfile.write(line)
+            self.wfile.flush()
+
+        def _make_chunk(delta: Dict[str, Any], finish_reason: Optional[str] = None) -> Dict[str, Any]:
+            return {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": created,
+                "model": req_model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "delta": delta,
+                        "finish_reason": finish_reason,
+                    }
+                ],
+            }
+
+        try:
+            _write_sse(_make_chunk({"role": "assistant", "content": ""}))
+
+            def on_delta(chunk: str) -> None:
+                _write_sse(_make_chunk({"content": chunk}))
+
+            try:
+                result = client.chat(
+                    text=prompt,
+                    conversation_id=conv_id,
+                    agent_id=agent_id,
+                    attachments=attachments,
+                    on_delta=on_delta,
+                )
+            except AdotAPIError as exc:
+                if exc.status == 404 and is_auto_conv:
+                    fallback_prompt = build_prompt_from_messages(messages, has_existing_conversation=False)
+                    result = client.chat(
+                        text=fallback_prompt,
+                        conversation_id=None,
+                        agent_id=agent_id,
+                        attachments=attachments,
+                        on_delta=on_delta,
+                    )
+                else:
+                    raise
+
+            extras = _append_extras_text("", result.sources, result.images)
+            if extras:
+                _write_sse(_make_chunk({"content": extras}))
+
+            full_text = _append_extras_text(result.text, result.sources, result.images)
+            srv.session_store.remember(agent_id, user_key, messages, full_text, result.conversation_id)
+
+            _write_sse(_make_chunk({}, finish_reason="stop"))
+            if include_usage:
+                pt = _estimate_tokens(prompt)
+                ct = _estimate_tokens(full_text)
+                _write_sse(
+                    {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": created,
+                        "model": req_model,
+                        "choices": [],
+                        "usage": {
+                            "prompt_tokens": pt,
+                            "completion_tokens": ct,
+                            "total_tokens": pt + ct,
+                        },
+                    }
+                )
+            _write_sse("[DONE]")
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            try:
+                _write_sse({"error": {"message": str(exc), "type": "api_error"}})
+                _write_sse("[DONE]")
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # OpenAI Responses API (/v1/responses)
+    # ------------------------------------------------------------------
+
+    def _handle_responses_endpoint(self) -> None:
+        body = self._read_json_body()
+        if body is None:
+            return
+
+        raw_input = body.get("input")
+        instructions = str(body.get("instructions") or "").strip()
+        messages = _responses_input_to_messages(raw_input, instructions=instructions)
+        if not messages:
+            self._send_openai_error(
+                400, "'input' must be a non-empty string or list of items.", "invalid_request_error"
+            )
+            return
+
+        srv: OpenAICompatServer = self.server  # type: ignore[assignment]
+        req_model = str(body.get("model") or "adot-all")
+        agent_id = resolve_agent_id(req_model, default_agent_id=srv.default_agent_id)
+        stream = bool(body.get("stream", False))
+        prev_resp_id = str(body.get("previous_response_id") or "").strip()
+
+        conv_id = (
+            self.headers.get("X-Adot-Conversation-Id")
+            or body.get("conversation_id")
+            or (srv.session_store.lookup_response_id(prev_resp_id) if prev_resp_id else None)
+            or None
+        )
+        if conv_id is not None:
+            conv_id = str(conv_id).strip() or None
+
+        extra_attach_paths = body.get("attachments") if isinstance(body.get("attachments"), list) else None
+
+        with tempfile.TemporaryDirectory(prefix="adot_resp_") as tmp_dir_str:
+            try:
+                attachments = extract_attachments_to_dir(
+                    messages,
+                    tmp_dir=Path(tmp_dir_str),
+                    extra_paths=extra_attach_paths,
+                    latest_user_only=bool(conv_id),
+                )
+            except Exception as exc:
+                self._send_openai_error(400, f"첨부 파일 디코딩 실패: {exc}", "invalid_request_error")
+                return
+
+            prompt = build_prompt_from_messages(messages, has_existing_conversation=bool(conv_id))
+            if not prompt and not attachments:
+                self._send_openai_error(
+                    400, "No text or file content found in 'input'.", "invalid_request_error"
+                )
+                return
+
+            resp_id = f"resp_{uuid.uuid4().hex[:24]}"
+            msg_id = f"msg_{uuid.uuid4().hex[:24]}"
+            created = int(time.time())
+            client = srv.make_client()
+
+            if not stream:
+                try:
+                    result = client.chat(
+                        text=prompt,
+                        conversation_id=conv_id,
+                        agent_id=agent_id,
+                        attachments=attachments or None,
+                    )
+                except AdotAPIError as exc:
+                    self._send_openai_error(exc.status or 502, str(exc))
+                    return
+                except Exception as exc:
+                    self._send_openai_error(500, f"Internal error: {exc}")
+                    return
+
+                if result.error and not result.text:
+                    self._send_openai_error(502, result.error)
+                    return
+
+                text = _append_extras_text(result.text, result.sources, result.images)
+                srv.session_store.remember_response_id(resp_id, result.conversation_id)
+                pt = _estimate_tokens(prompt)
+                ct = _estimate_tokens(text)
+                payload = _build_response_object(resp_id, msg_id, created, req_model, text, pt, ct)
+                self._send_json(
+                    200,
+                    payload,
+                    extra_headers={"X-Adot-Conversation-Id": result.conversation_id},
+                )
+                return
+
+            # Streaming /v1/responses
+            try:
+                me = client.ensure_session()
+                if attachments and not me.get("authenticated"):
+                    raise AdotAPIError(
+                        "파일 첨부 기능은 로그인 세션이 필요합니다. "
+                        "`adot auth login` 안내에 따라 `adot auth set-cookie`로 쿠키를 등록해 주세요.",
+                        status=401,
+                    )
+                if not conv_id:
+                    conv = client.create_conversation(agent_id=agent_id)
+                    conv_id = conv["id"]
+            except AdotAPIError as exc:
+                self._send_openai_error(exc.status or 502, str(exc))
+                return
+            except Exception as exc:
+                self._send_openai_error(500, f"Internal error: {exc}")
+                return
+
+            self.send_response(200)
+            self._send_cors_headers()
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("X-Adot-Conversation-Id", conv_id)
+            self.end_headers()
+            self.close_connection = True
+
+            def _emit(event_type: str, data_obj: Dict[str, Any]) -> None:
+                payload_str = json.dumps({"type": event_type, **data_obj}, ensure_ascii=False)
+                raw = f"event: {event_type}\ndata: {payload_str}\n\n".encode("utf-8")
+                self.wfile.write(raw)
+                self.wfile.flush()
+
+            try:
+                _emit(
+                    "response.created",
+                    {
+                        "response": {
+                            "id": resp_id,
+                            "object": "response",
+                            "created_at": created,
+                            "status": "in_progress",
+                            "model": req_model,
+                            "output": [],
+                        }
+                    },
+                )
+
+                def on_delta(chunk: str) -> None:
+                    _emit(
+                        "response.output_text.delta",
+                        {"item_id": msg_id, "output_index": 0, "content_index": 0, "delta": chunk},
+                    )
+
+                result = client.chat(
+                    text=prompt,
+                    conversation_id=conv_id,
+                    agent_id=agent_id,
+                    attachments=attachments or None,
+                    on_delta=on_delta,
+                )
+                extras = _append_extras_text("", result.sources, result.images)
+                if extras:
+                    on_delta(extras)
+                full_text = _append_extras_text(result.text, result.sources, result.images)
+                srv.session_store.remember_response_id(resp_id, result.conversation_id)
+                pt = _estimate_tokens(prompt)
+                ct = _estimate_tokens(full_text)
+                _emit(
+                    "response.output_text.done",
+                    {"item_id": msg_id, "output_index": 0, "content_index": 0, "text": full_text},
+                )
+                _emit(
+                    "response.completed",
+                    {"response": _build_response_object(resp_id, msg_id, created, req_model, full_text, pt, ct)},
+                )
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            except Exception as exc:
+                try:
+                    _emit("error", {"error": {"message": str(exc), "type": "api_error"}})
+                except Exception:
+                    pass
+
+
+def _responses_input_to_messages(
+    raw_input: Any, instructions: str = ""
+) -> List[Dict[str, Any]]:
+    messages: List[Dict[str, Any]] = []
+    if instructions:
+        messages.append({"role": "system", "content": instructions})
+    if isinstance(raw_input, str):
+        if raw_input.strip():
+            messages.append({"role": "user", "content": raw_input})
+        return messages
+    if isinstance(raw_input, list):
+        for item in raw_input:
+            if isinstance(item, str) and item.strip():
+                messages.append({"role": "user", "content": item})
+            elif isinstance(item, dict):
+                role = str(item.get("role") or "user")
+                content = item.get("content")
+                if isinstance(content, list):
+                    # Normalize input_image -> image_url so extract_attachments_to_dir handles it seamlessly
+                    norm_parts = []
+                    for p in content:
+                        if isinstance(p, dict) and p.get("type") == "input_image":
+                            url = p.get("image_url")
+                            norm_parts.append({"type": "image_url", "image_url": {"url": url}})
+                        else:
+                            norm_parts.append(p)
+                    messages.append({"role": role, "content": norm_parts})
+                elif isinstance(content, str):
+                    messages.append({"role": role, "content": content})
+    return messages
+
+
+def _build_response_object(
+    resp_id: str,
+    msg_id: str,
+    created: int,
+    model: str,
+    text: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+) -> Dict[str, Any]:
+    return {
+        "id": resp_id,
+        "object": "response",
+        "created_at": created,
+        "status": "completed",
+        "model": model,
+        "output_text": text,
+        "output": [
+            {
+                "id": msg_id,
+                "type": "message",
+                "status": "completed",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            }
+        ],
+        "usage": {
+            "input_tokens": prompt_tokens,
+            "output_tokens": completion_tokens,
+            "total_tokens": prompt_tokens + completion_tokens,
+        },
+    }
+
+
+def _append_extras_text(
+    base_text: str,
+    sources: List[Dict[str, str]],
+    images: List[Dict[str, str]],
+) -> str:
+    parts: List[str] = [base_text] if base_text else []
+    if images:
+        img_lines = ["\n\n[생성된 이미지]"]
+        for idx, img in enumerate(images, 1):
+            label = img.get("name") or f"image-{idx}"
+            img_lines.append(f"- {label}: {img['url']}")
+        parts.append("\n".join(img_lines))
+    if sources:
+        src_lines = ["\n\n[참고 링크]"]
+        for idx, src in enumerate(sources, 1):
+            src_lines.append(f"- [{src['title']}]({src['url']})")
+        parts.append("\n".join(src_lines))
+    return "".join(parts)
+
+
+def run_server(
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    base_url: str = BASE_URL,
+    default_agent_id: str = DEFAULT_AGENT_ID,
+    api_key: Optional[str] = None,
+) -> int:
+    effective_key = api_key if api_key is not None else os.environ.get("ADOT_API_KEY")
+    server = OpenAICompatServer(
+        (host, port),
+        base_url=base_url,
+        default_agent_id=default_agent_id,
+        api_key=effective_key,
+    )
+    # Pre-warm session once so the first incoming request is fast and clean
+    try:
+        me = server.make_client().ensure_session()
+        sess_label = "로그인 세션" if me.get("authenticated") else "익명 세션"
+    except Exception as exc:
+        sess_label = f"초기화 지연 ({exc})"
+
+    def _handle_sigterm(signum: int, frame: Any) -> None:
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    try:
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+    except (ValueError, OSError):
+        pass
+
+    print(f"에이닷올 OpenAI 호환 서버 실행 중: http://{host}:{port}/v1", flush=True)
+    print(f"  - 세션 상태  : {sess_label}", flush=True)
+    print(f"  - 모델 목록  : GET  http://{host}:{port}/v1/models", flush=True)
+    print(f"  - 채팅 완성  : POST http://{host}:{port}/v1/chat/completions (stream/파일/자동세션 지원)", flush=True)
+    print(f"  - Responses  : POST http://{host}:{port}/v1/responses (stream/previous_response_id 지원)", flush=True)
+    print(f"  - API 키 인증: {'활성화됨' if effective_key else '비활성화 (로컬 오픈)'}", flush=True)
+    print("종료하려면 Ctrl+C를 누르세요.", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n서버를 종료합니다.", flush=True)
+    finally:
+        server.server_close()
+    return 0

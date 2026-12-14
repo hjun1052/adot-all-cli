@@ -1,0 +1,390 @@
+"""Unit tests for adot_cli.server (OpenAI-compatible HTTP proxy)."""
+
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from unittest import mock
+
+from adot_cli.client import ChatResult
+from adot_cli.server import (
+    OpenAICompatServer,
+    build_prompt_from_messages,
+    extract_attachments_to_dir,
+)
+
+
+class TestPromptBuilder(unittest.TestCase):
+    def test_single_user_message(self) -> None:
+        p = build_prompt_from_messages([{"role": "user", "content": "안녕"}])
+        self.assertEqual(p, "안녕")
+
+    def test_multiturn_with_system(self) -> None:
+        p = build_prompt_from_messages(
+            [
+                {"role": "system", "content": "간결하게 답해"},
+                {"role": "user", "content": "1+1?"},
+                {"role": "assistant", "content": "2"},
+                {"role": "user", "content": "거기에 3 더하면?"},
+            ]
+        )
+        self.assertIn("[시스템 지침]", p)
+        self.assertIn("[이전 대화]", p)
+        self.assertIn("거기에 3 더하면?", p)
+
+    def test_existing_conversation_uses_latest_user(self) -> None:
+        p = build_prompt_from_messages(
+            [
+                {"role": "user", "content": "첫 질문"},
+                {"role": "assistant", "content": "첫 답변"},
+                {"role": "user", "content": "후속 질문"},
+            ],
+            has_existing_conversation=True,
+        )
+        self.assertEqual(p, "후속 질문")
+
+
+class TestOpenAICompatServer(unittest.TestCase):
+    def setUp(self) -> None:
+        self.fake_client = mock.MagicMock()
+        self.fake_client.ensure_session.return_value = {"authenticated": False, "anonymous": True}
+        self.fake_client.create_conversation.return_value = {"id": "conv-test-1"}
+
+        def fake_chat(text, conversation_id=None, agent_id="b2c_core_agent", on_delta=None, **kwargs):
+            if on_delta:
+                on_delta("안녕 ")
+                on_delta("세상!")
+            return ChatResult(
+                dialog_id="dlg-1",
+                conversation_id=conversation_id or "conv-test-1",
+                text="안녕 세상!",
+                ended="done",
+            )
+
+        self.fake_client.chat.side_effect = fake_chat
+
+        self.server = OpenAICompatServer(
+            ("127.0.0.1", 0),
+            api_key="test-secret",
+            client_factory=lambda: self.fake_client,
+        )
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+    def _url(self, path: str) -> str:
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def test_health_and_auth_check(self) -> None:
+        with urllib.request.urlopen(self._url("/health")) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(json.loads(resp.read()), {"status": "ok"})
+
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(self._url("/v1/models"))
+        self.assertEqual(ctx.exception.code, 401)
+
+    def test_models_list(self) -> None:
+        req = urllib.request.Request(
+            self._url("/v1/models"),
+            headers={"Authorization": "Bearer test-secret"},
+        )
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read())
+            self.assertEqual(data["object"], "list")
+            ids = [m["id"] for m in data["data"]]
+            self.assertIn("adot-all", ids)
+
+    def test_non_streaming_completion(self) -> None:
+        body = json.dumps(
+            {
+                "model": "adot-all",
+                "messages": [{"role": "user", "content": "인사해줘"}],
+                "stream": False,
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=body,
+            headers={
+                "Authorization": "Bearer test-secret",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("X-Adot-Conversation-Id"), "conv-test-1")
+            data = json.loads(resp.read())
+            self.assertEqual(data["object"], "chat.completion")
+            self.assertEqual(data["choices"][0]["message"]["content"], "안녕 세상!")
+            self.assertEqual(data["choices"][0]["finish_reason"], "stop")
+
+    def test_streaming_completion(self) -> None:
+        body = json.dumps(
+            {
+                "model": "adot-all",
+                "messages": [{"role": "user", "content": "인사해줘"}],
+                "stream": True,
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=body,
+            headers={
+                "Authorization": "Bearer test-secret",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+            raw = resp.read().decode("utf-8")
+
+        data_lines = [line[6:] for line in raw.splitlines() if line.startswith("data: ")]
+        self.assertEqual(data_lines[-1], "[DONE]")
+        chunks = [json.loads(x) for x in data_lines[:-1]]
+        assembled = "".join(c["choices"][0]["delta"].get("content", "") for c in chunks)
+        self.assertEqual(assembled, "안녕 세상!")
+        self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
+
+    def test_auto_session_pinning_across_turns(self) -> None:
+        calls = []
+
+        def recording_chat(text, conversation_id=None, agent_id="b2c_core_agent", on_delta=None, **kwargs):
+            calls.append((text, conversation_id))
+            cid = conversation_id or "conv-auto-99"
+            reply = f"reply:{text}"
+            return ChatResult(dialog_id="d", conversation_id=cid, text=reply, ended="done")
+
+        self.fake_client.chat.side_effect = recording_chat
+
+        # Turn 1
+        req1 = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=json.dumps(
+                {"model": "adot-all", "messages": [{"role": "user", "content": "첫 질문"}]}
+            ).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req1) as resp1:
+            d1 = json.loads(resp1.read())
+            self.assertEqual(resp1.headers.get("X-Adot-Conversation-Id"), "conv-auto-99")
+            reply1 = d1["choices"][0]["message"]["content"]
+
+        # Turn 2: no X-Adot-Conversation-Id header, standard OpenAI messages history
+        req2 = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=json.dumps(
+                {
+                    "model": "adot-all",
+                    "messages": [
+                        {"role": "user", "content": "첫 질문"},
+                        {"role": "assistant", "content": reply1},
+                        {"role": "user", "content": "두 번째 질문"},
+                    ],
+                }
+            ).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req2) as resp2:
+            self.assertEqual(resp2.headers.get("X-Adot-Conversation-Id"), "conv-auto-99")
+
+        # Turn 2 should reuse conv-auto-99 and send ONLY the new user message!
+        self.assertEqual(calls[0], ("첫 질문", None))
+        self.assertEqual(calls[1], ("두 번째 질문", "conv-auto-99"))
+
+    def test_openai_image_and_file_attachments(self) -> None:
+        import base64
+
+        png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\nfake").decode("ascii")
+        pdf_b64 = base64.b64encode(b"%PDF-1.4 fake").decode("ascii")
+        received_attachments = []
+
+        def attach_chat(text, conversation_id=None, attachments=None, **kwargs):
+            received_attachments.append([p.name for p in (attachments or [])])
+            return ChatResult(dialog_id="d", conversation_id="conv-att", text="분석 완료", ended="done")
+
+        self.fake_client.chat.side_effect = attach_chat
+
+        body = {
+            "model": "adot-all",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "이 파일들 분석해줘"},
+                        {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{png_b64}"}},
+                        {
+                            "type": "file",
+                            "file": {"filename": "report.pdf", "file_data": f"data:application/pdf;base64,{pdf_b64}"},
+                        },
+                    ],
+                }
+            ],
+        }
+        req = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            data = json.loads(resp.read())
+            self.assertEqual(data["choices"][0]["message"]["content"], "분석 완료")
+
+        self.assertEqual(len(received_attachments), 1)
+        self.assertEqual(len(received_attachments[0]), 2)
+        self.assertTrue(received_attachments[0][0].endswith(".png"))
+        self.assertEqual(received_attachments[0][1], "report.pdf")
+
+    def test_streaming_include_usage_and_head_health(self) -> None:
+        head_req = urllib.request.Request(self._url("/health"), method="HEAD")
+        with urllib.request.urlopen(head_req) as resp:
+            self.assertEqual(resp.status, 200)
+
+        body = json.dumps(
+            {
+                "model": "adot-all",
+                "messages": [{"role": "user", "content": "안녕"}],
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=body,
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            raw = resp.read().decode("utf-8")
+
+        data_lines = [line[6:] for line in raw.splitlines() if line.startswith("data: ")]
+        self.assertEqual(data_lines[-1], "[DONE]")
+        usage_chunk = json.loads(data_lines[-2])
+        self.assertEqual(usage_chunk["choices"], [])
+        self.assertIn("usage", usage_chunk)
+        self.assertGreater(usage_chunk["usage"]["total_tokens"], 0)
+
+    def test_responses_endpoint_and_previous_response_id(self) -> None:
+        calls = []
+
+        def rec_chat(text, conversation_id=None, **kwargs):
+            calls.append((text, conversation_id))
+            return ChatResult(
+                dialog_id="d",
+                conversation_id=conversation_id or "conv-resp-1",
+                text=f"ans:{text}",
+                ended="done",
+            )
+
+        self.fake_client.chat.side_effect = rec_chat
+
+        # Turn 1: /v1/responses non-streaming
+        req1 = urllib.request.Request(
+            self._url("/v1/responses"),
+            data=json.dumps({"model": "adot-all", "input": "첫 번째", "instructions": "간결하게"}).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req1) as r1:
+            d1 = json.loads(r1.read())
+            self.assertEqual(d1["object"], "response")
+            self.assertEqual(d1["status"], "completed")
+            self.assertIn("ans:", d1["output_text"])
+            resp_id_1 = d1["id"]
+
+        # Turn 2: chain via previous_response_id (streaming)
+        req2 = urllib.request.Request(
+            self._url("/v1/responses"),
+            data=json.dumps(
+                {"model": "adot-all", "input": "두 번째", "previous_response_id": resp_id_1, "stream": True}
+            ).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req2) as r2:
+            raw = r2.read().decode("utf-8")
+
+        self.assertIn("event: response.created", raw)
+        self.assertIn("event: response.completed", raw)
+        self.assertEqual(calls[1], ("두 번째", "conv-resp-1"))
+
+
+class TestServiceAndCurlParser(unittest.TestCase):
+    def test_extract_cookie_from_curl_variants(self) -> None:
+        from adot_cli.service import (
+            build_launchd_plist,
+            build_systemd_unit,
+            build_windows_runner_cmd,
+            extract_cookie_from_curl,
+        )
+        from pathlib import Path
+
+        curl_h = (
+            "curl 'https://all.adot.ai/api/me' \\\n"
+            "  -H 'accept: application/json' \\\n"
+            "  -H 'cookie: SESSION=abc-123; DEVICE_SERIAL_NUMBER=xyz'"
+        )
+        self.assertEqual(extract_cookie_from_curl(curl_h), "SESSION=abc-123; DEVICE_SERIAL_NUMBER=xyz")
+
+        curl_b = "curl 'https://all.adot.ai/api/me' -b 'SESSION=def-456; DEVICE_SERIAL_NUMBER=uvw'"
+        self.assertEqual(extract_cookie_from_curl(curl_b), "SESSION=def-456; DEVICE_SERIAL_NUMBER=uvw")
+
+        # Windows Chrome "Copy as cURL (cmd)" format with ^ line continuations & ^" quotes
+        curl_cmd = (
+            'curl ^"https://all.adot.ai/api/me^" ^\r\n'
+            '  -H ^"cookie: SESSION=win-789; DEVICE_SERIAL_NUMBER=wxyz^"'
+        )
+        self.assertEqual(extract_cookie_from_curl(curl_cmd), "SESSION=win-789; DEVICE_SERIAL_NUMBER=wxyz")
+
+        plist = build_launchd_plist(Path("/usr/local/bin/adot"), port=9000, api_key="k1")
+        self.assertEqual(plist["Label"], "com.adot-cli.serve")
+        self.assertIn("9000", plist["ProgramArguments"])
+        self.assertEqual(plist["EnvironmentVariables"]["ADOT_API_KEY"], "k1")
+
+        unit = build_systemd_unit(Path("/usr/local/bin/adot"), port=9001, api_key="k2")
+        self.assertIn("--port 9001", unit)
+        self.assertIn('ADOT_API_KEY=k2', unit)
+        self.assertIn("WantedBy=default.target", unit)
+
+        win_cmd = build_windows_runner_cmd(Path("C:/adot/bin/adot"), port=9002, api_key="k3")
+        self.assertIn("set PYTHONUTF8=1", win_cmd)
+        self.assertIn("set ADOT_API_KEY=k3", win_cmd)
+        self.assertIn("--port 9002", win_cmd)
+
+    def test_cross_platform_config_dir_resolution(self) -> None:
+        import os
+        from adot_cli.client import get_default_config_dir
+
+        with mock.patch.dict(os.environ, {"ADOT_CONFIG_DIR": "/tmp/custom-adot"}, clear=False):
+            self.assertEqual(str(get_default_config_dir()), "/tmp/custom-adot")
+
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/xdg"}, clear=False):
+            env_without_override = {k: v for k, v in os.environ.items() if k != "ADOT_CONFIG_DIR"}
+            with mock.patch.dict(os.environ, env_without_override, clear=True), mock.patch(
+                "adot_cli.client.sys.platform", "linux"
+            ):
+                self.assertEqual(str(get_default_config_dir()), "/tmp/xdg/adot-cli")
+
+        with mock.patch.dict(os.environ, {"APPDATA": "/tmp/AppData/Roaming"}, clear=False):
+            env_without_override = {k: v for k, v in os.environ.items() if k != "ADOT_CONFIG_DIR"}
+            with mock.patch.dict(os.environ, env_without_override, clear=True), mock.patch(
+                "adot_cli.client.sys.platform", "win32"
+            ):
+                self.assertEqual(str(get_default_config_dir()), "/tmp/AppData/Roaming/adot-cli")
+
+
+if __name__ == "__main__":
+    unittest.main()
