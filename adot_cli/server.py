@@ -1219,7 +1219,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             self._send_openai_error(502, result.error)
             return
 
-        text = _append_extras_text(result.text, result.sources, result.images)
+        text = result.text if (use_tools or json_mode) else _append_extras_text(result.text, result.sources, result.images)
         tool_calls: List[Dict[str, Any]] = []
         if use_tools:
             tool_calls, text = self._resolve_tool_response(
@@ -1384,7 +1384,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 else:
                     raise
 
-            full_text = _append_extras_text(result.text, result.sources, result.images)
+            full_text = result.text if (use_tools or json_mode) else _append_extras_text(result.text, result.sources, result.images)
             finish_reason = "stop"
 
             if buffer_mode:
