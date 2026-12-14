@@ -64,6 +64,54 @@ class TestMCPServer(unittest.TestCase):
         self.assertEqual(payload["text"], "서울은 맑아요.")
         self.assertEqual(payload["conversation_id"], "conv-mcp-1")
 
+    def test_mcp_client_auto_install_and_uninstall_preserves_existing(self) -> None:
+        from adot_cli.mcp_server import (
+            get_mcp_install_status,
+            install_mcp_clients,
+            uninstall_mcp_clients,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_home = Path(tmp)
+            # Pre-seed Cursor JSON and Codex TOML with existing configs
+            cursor_cfg = fake_home / ".cursor" / "mcp.json"
+            cursor_cfg.parent.mkdir(parents=True)
+            cursor_cfg.write_text(
+                json.dumps({"mcpServers": {"existing": {"command": "foo", "args": []}}}),
+                encoding="utf-8",
+            )
+
+            codex_cfg = fake_home / ".codex" / "config.toml"
+            codex_cfg.parent.mkdir(parents=True)
+            codex_cfg.write_text('[mcp_servers.other]\ncommand = "bar"\n', encoding="utf-8")
+
+            # Auto-detect should install into cursor & codex only
+            res = install_mcp_clients(command="/usr/local/bin/adot", home=fake_home)
+            installed_ids = {r[0] for r in res if r[2]}
+            self.assertEqual(installed_ids, {"cursor", "codex"})
+
+            # Existing entries must remain intact
+            cursor_data = json.loads(cursor_cfg.read_text(encoding="utf-8"))
+            self.assertIn("existing", cursor_data["mcpServers"])
+            self.assertEqual(cursor_data["mcpServers"]["adot-all"]["command"], "/usr/local/bin/adot")
+
+            codex_text = codex_cfg.read_text(encoding="utf-8")
+            self.assertIn("[mcp_servers.other]", codex_text)
+            self.assertIn("[mcp_servers.adot-all]", codex_text)
+
+            status_map = {s["id"]: s for s in get_mcp_install_status(home=fake_home)}
+            self.assertTrue(status_map["cursor"]["installed"])
+            self.assertTrue(status_map["codex"]["installed"])
+            self.assertFalse(status_map["antigravity"]["installed"])
+
+            # Uninstall removes only adot-all
+            un = uninstall_mcp_clients(home=fake_home)
+            self.assertEqual({r[0] for r in un if r[2]}, {"cursor", "codex"})
+            self.assertIn("existing", json.loads(cursor_cfg.read_text(encoding="utf-8"))["mcpServers"])
+            self.assertNotIn("adot-all", json.loads(cursor_cfg.read_text(encoding="utf-8"))["mcpServers"])
+            self.assertIn("[mcp_servers.other]", codex_cfg.read_text(encoding="utf-8"))
+            self.assertNotIn("[mcp_servers.adot-all]", codex_cfg.read_text(encoding="utf-8"))
+
 
 class TestToolCallingJsonModeAndDashboard(unittest.TestCase):
     def test_parse_tool_calls_and_clean_json(self) -> None:

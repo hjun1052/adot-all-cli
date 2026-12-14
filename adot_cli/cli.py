@@ -24,7 +24,13 @@ except ImportError:
 from . import __version__
 from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, ChatResult, get_default_config_dir
 from .markdown import StreamingMarkdownRenderer
-from .mcp_server import run_mcp_server
+from .mcp_server import (
+    get_mcp_client_targets,
+    get_mcp_install_status,
+    install_mcp_clients,
+    run_mcp_server,
+    uninstall_mcp_clients,
+)
 from .server import DEFAULT_HOST, DEFAULT_PORT, run_server
 from .service import (
     STDERR_LOG,
@@ -920,6 +926,81 @@ def _handle_export(rest: List[str]) -> int:
     return 0
 
 
+def _handle_mcp(rest: List[str]) -> int:
+    # Bare `adot mcp` or `adot mcp --base-url ...` runs stdio MCP server directly
+    if not rest or rest[0] == "--base-url":
+        p = argparse.ArgumentParser(prog="adot mcp", description="MCP(Model Context Protocol) stdio 서버 실행")
+        p.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
+        ns = p.parse_args(rest)
+        return run_mcp_server(base_url=ns.base_url)
+
+    known = list(get_mcp_client_targets().keys())
+    p = argparse.ArgumentParser(
+        prog="adot mcp",
+        description="MCP stdio 서버 실행 및 클라이언트 자동 등록 (install / uninstall / status)",
+    )
+    sub = p.add_subparsers(dest="mcp_cmd")
+
+    sub.add_parser("serve", help="MCP stdio 서버 실행 (기본 동작)")
+
+    p_inst = sub.add_parser("install", help="설치된 MCP 클라이언트에 adot-all 자동 등록")
+    p_inst.add_argument(
+        "targets",
+        nargs="*",
+        help=f"대상 클라이언트 (생략 시 자동 감지): {', '.join(known)}",
+    )
+    p_inst.add_argument("--all", dest="install_all", action="store_true", help="미감지 클라이언트까지 모두 등록")
+
+    p_uninst = sub.add_parser("uninstall", help="MCP 클라이언트 설정에서 adot-all 제거")
+    p_uninst.add_argument("targets", nargs="*", help=f"대상 클라이언트 (생략 시 전체): {', '.join(known)}")
+
+    sub.add_parser("status", help="MCP 클라이언트별 등록 상태 확인")
+
+    ns = p.parse_args(rest)
+    cmd = ns.mcp_cmd or "serve"
+
+    if cmd == "serve":
+        return run_mcp_server()
+
+    if cmd == "status":
+        rows = get_mcp_install_status()
+        for r in rows:
+            det = _c("감지됨", "36", sys.stdout) if r["detected"] else _c("미설치", "2", sys.stdout)
+            inst = _c("등록됨", "32", sys.stdout) if r["installed"] else _c("미등록", "2", sys.stdout)
+            print(f"  {r['id']:15s} {r['label']:15s} [{det}] [{inst}]  {_c(r['path'], '2', sys.stdout)}")
+        return 0
+
+    if cmd == "install":
+        results = install_mcp_clients(targets=ns.targets or None, install_all=ns.install_all)
+        if not results:
+            print("감지된 MCP 클라이언트가 없습니다. 대상을 직접 지정하세요:", ", ".join(known))
+            print("예: adot mcp install cursor claude-desktop")
+            return 1
+        any_fail = False
+        for cid, path_str, ok, msg in results:
+            mark = _c("✓", "32", sys.stdout) if ok else _c("✗", "31", sys.stderr)
+            print(f" {mark} {msg}  {_c(path_str, '2', sys.stdout)}")
+            if not ok:
+                any_fail = True
+        print(_c("변경 사항을 적용하려면 해당 AI 앱을 재시작하세요.", "2", sys.stdout))
+        return 1 if any_fail else 0
+
+    if cmd == "uninstall":
+        results = uninstall_mcp_clients(targets=ns.targets or None)
+        if not results:
+            print("제거할 adot-all MCP 등록이 없습니다.")
+            return 0
+        any_fail = False
+        for cid, path_str, ok, msg in results:
+            mark = _c("✓", "32", sys.stdout) if ok else _c("✗", "31", sys.stderr)
+            print(f" {mark} {msg}  {_c(path_str, '2', sys.stdout)}")
+            if not ok:
+                any_fail = True
+        return 1 if any_fail else 0
+
+    return 1
+
+
 def _handle_preset(rest: List[str]) -> int:
     p = argparse.ArgumentParser(prog="adot preset", description="프롬프트 프리셋 관리 (-p / --preset)")
     sub = p.add_subparsers(dest="preset_cmd")
@@ -1362,10 +1443,7 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
         if sub == "export":
             return _handle_export(rest)
         if sub == "mcp":
-            p = argparse.ArgumentParser(prog="adot mcp", description="MCP(Model Context Protocol) stdio 서버 실행")
-            p.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
-            ns = p.parse_args(rest)
-            return run_mcp_server(base_url=ns.base_url)
+            return _handle_mcp(rest)
         if sub == "serve":
             p = argparse.ArgumentParser(
                 prog="adot serve",

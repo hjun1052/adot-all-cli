@@ -82,9 +82,18 @@ pip install -e .
 adot serve --port 8787
 ```
 
-### 1. Claude Desktop / Cursor / Codex (MCP 서버)
+### 1. Claude Desktop / Cursor / Claude Code / Codex / Antigravity (MCP 자동 등록)
 
-`claude_desktop_config.json` 또는 `mcp.json`에 아래 블록을 추가하면 `adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show` 6개 툴이 활성화됩니다:
+한 줄로 설치된 AI 앱을 자동 감지해 `adot-all` MCP 서버를 등록할 수 있습니다 (기존 MCP 설정은 그대로 보존됩니다):
+
+```bash
+adot mcp install                    # 설치된 MCP 클라이언트 자동 감지 & 일괄 등록
+adot mcp install cursor codex       # 특정 클라이언트만 선택 등록
+adot mcp status                     # 클라이언트별 등록 상태 확인
+adot mcp uninstall                  # 등록 해제
+```
+
+등록 시 `adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show` 6개 툴이 활성화됩니다. (수동 설정이 필요하면 아래 JSON 사용):
 
 ```json
 {

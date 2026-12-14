@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
 import sys
-from typing import Any, Callable, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from . import __version__
-from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID
+from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, _atomic_write_text
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
 
@@ -283,3 +287,219 @@ def _err(req_id: Any, code: int, message: str) -> Dict[str, Any]:
 def run_mcp_server(base_url: str = BASE_URL) -> int:
     server = AdotMCPServer(base_url=base_url)
     return server.serve_stdio()
+
+
+# ------------------------------------------------------------------
+# Cross-platform MCP client auto-installer (install / uninstall / status)
+# ------------------------------------------------------------------
+
+MCP_SERVER_KEY = "adot-all"
+
+
+def resolve_adot_command() -> str:
+    """Resolve the best absolute path to the `adot` executable for GUI MCP clients."""
+    found = shutil.which("adot")
+    if found:
+        return str(Path(found).expanduser())
+    root = Path(__file__).resolve().parent.parent
+    if sys.platform == "win32":
+        cand = root / "bin" / "adot.cmd"
+        if cand.exists():
+            return str(cand)
+        return sys.executable
+    cand = Path.home() / ".local" / "bin" / "adot"
+    if cand.exists():
+        return str(cand)
+    return str(root / "bin" / "adot")
+
+
+def get_mcp_client_targets(home: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    """Return known MCP client config paths across macOS, Linux, and Windows."""
+    h = home or Path.home()
+    if sys.platform == "darwin":
+        claude_desktop_cfg = h / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    elif sys.platform == "win32":
+        appdata = Path(os.environ.get("APPDATA") or (h / "AppData" / "Roaming"))
+        claude_desktop_cfg = appdata / "Claude" / "claude_desktop_config.json"
+    else:
+        xdg = Path(os.environ.get("XDG_CONFIG_HOME") or (h / ".config"))
+        claude_desktop_cfg = xdg / "Claude" / "claude_desktop_config.json"
+
+    return {
+        "claude-desktop": {"label": "Claude Desktop", "path": claude_desktop_cfg, "format": "json"},
+        "cursor": {"label": "Cursor", "path": h / ".cursor" / "mcp.json", "format": "json"},
+        "claude-code": {"label": "Claude Code", "path": h / ".claude.json", "format": "json"},
+        "codex": {"label": "Codex CLI", "path": h / ".codex" / "config.toml", "format": "toml"},
+        "antigravity": {
+            "label": "Antigravity",
+            "path": h / ".gemini" / "antigravity" / "mcp_config.json",
+            "format": "json",
+        },
+    }
+
+
+def _install_json_mcp(cfg_path: Path, command: str) -> None:
+    data: Dict[str, Any] = {}
+    if cfg_path.exists():
+        raw = cfg_path.read_text(encoding="utf-8").strip()
+        if raw:
+            parsed = json.loads(raw)
+            if not isinstance(parsed, dict):
+                raise ValueError(f"JSON 루트가 객체가 아닙니다: {cfg_path}")
+            data = parsed
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = {}
+        data["mcpServers"] = servers
+    servers[MCP_SERVER_KEY] = {"command": command, "args": ["mcp"]}
+    _atomic_write_text(cfg_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", mode=0o600)
+
+
+def _uninstall_json_mcp(cfg_path: Path) -> bool:
+    if not cfg_path.exists():
+        return False
+    raw = cfg_path.read_text(encoding="utf-8").strip()
+    if not raw:
+        return False
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        return False
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict) or MCP_SERVER_KEY not in servers:
+        return False
+    del servers[MCP_SERVER_KEY]
+    _atomic_write_text(cfg_path, json.dumps(data, ensure_ascii=False, indent=2) + "\n", mode=0o600)
+    return True
+
+
+def _is_installed_json_mcp(cfg_path: Path) -> bool:
+    if not cfg_path.exists():
+        return False
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+        return isinstance(data, dict) and isinstance(data.get("mcpServers"), dict) and MCP_SERVER_KEY in data["mcpServers"]
+    except Exception:
+        return False
+
+
+_TOML_SECTION_RE = re.compile(
+    rf"(?ms)^\[mcp_servers\.{re.escape(MCP_SERVER_KEY)}\]\r?\n.*?(?=^\[|\Z)"
+)
+
+
+def _install_toml_mcp(cfg_path: Path, command: str) -> None:
+    existing = cfg_path.read_text(encoding="utf-8") if cfg_path.exists() else ""
+    cleaned = _TOML_SECTION_RE.sub("", existing).rstrip()
+    escaped_cmd = command.replace("\\", "\\\\").replace('"', '\\"')
+    block = f'[mcp_servers.{MCP_SERVER_KEY}]\ncommand = "{escaped_cmd}"\nargs = ["mcp"]\n'
+    new_text = f"{cleaned}\n\n{block}" if cleaned else block
+    _atomic_write_text(cfg_path, new_text, mode=0o600)
+
+
+def _uninstall_toml_mcp(cfg_path: Path) -> bool:
+    if not cfg_path.exists():
+        return False
+    existing = cfg_path.read_text(encoding="utf-8")
+    if not _TOML_SECTION_RE.search(existing):
+        return False
+    cleaned = _TOML_SECTION_RE.sub("", existing).rstrip()
+    _atomic_write_text(cfg_path, (cleaned + "\n") if cleaned else "", mode=0o600)
+    return True
+
+
+def _is_installed_toml_mcp(cfg_path: Path) -> bool:
+    if not cfg_path.exists():
+        return False
+    try:
+        return bool(_TOML_SECTION_RE.search(cfg_path.read_text(encoding="utf-8")))
+    except Exception:
+        return False
+
+
+def get_mcp_install_status(home: Optional[Path] = None) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for key, info in get_mcp_client_targets(home=home).items():
+        cfg_path: Path = info["path"]
+        detected = cfg_path.exists() or cfg_path.parent.exists()
+        installed = (
+            _is_installed_toml_mcp(cfg_path)
+            if info["format"] == "toml"
+            else _is_installed_json_mcp(cfg_path)
+        )
+        rows.append(
+            {
+                "id": key,
+                "label": info["label"],
+                "path": str(cfg_path),
+                "detected": detected,
+                "installed": installed,
+            }
+        )
+    return rows
+
+
+def install_mcp_clients(
+    targets: Optional[List[str]] = None,
+    install_all: bool = False,
+    command: Optional[str] = None,
+    home: Optional[Path] = None,
+) -> List[Tuple[str, str, bool, str]]:
+    """Install adot-all MCP entry into selected or auto-detected clients.
+
+    Returns list of (client_id, path_str, ok, message).
+    """
+    all_targets = get_mcp_client_targets(home=home)
+    cmd = command or resolve_adot_command()
+
+    if targets:
+        chosen = targets
+    elif install_all:
+        chosen = list(all_targets.keys())
+    else:
+        chosen = [
+            k for k, info in all_targets.items()
+            if info["path"].exists() or info["path"].parent.exists()
+        ]
+
+    results: List[Tuple[str, str, bool, str]] = []
+    for key in chosen:
+        if key not in all_targets:
+            results.append((key, "", False, f"알 수 없는 클라이언트: {key}"))
+            continue
+        info = all_targets[key]
+        cfg_path: Path = info["path"]
+        try:
+            if info["format"] == "toml":
+                _install_toml_mcp(cfg_path, cmd)
+            else:
+                _install_json_mcp(cfg_path, cmd)
+            results.append((key, str(cfg_path), True, f"{info['label']} 등록 완료"))
+        except Exception as exc:
+            results.append((key, str(cfg_path), False, f"{info['label']} 등록 실패: {exc}"))
+    return results
+
+
+def uninstall_mcp_clients(
+    targets: Optional[List[str]] = None,
+    home: Optional[Path] = None,
+) -> List[Tuple[str, str, bool, str]]:
+    all_targets = get_mcp_client_targets(home=home)
+    chosen = targets if targets else list(all_targets.keys())
+    results: List[Tuple[str, str, bool, str]] = []
+    for key in chosen:
+        if key not in all_targets:
+            results.append((key, "", False, f"알 수 없는 클라이언트: {key}"))
+            continue
+        info = all_targets[key]
+        cfg_path: Path = info["path"]
+        try:
+            removed = (
+                _uninstall_toml_mcp(cfg_path)
+                if info["format"] == "toml"
+                else _uninstall_json_mcp(cfg_path)
+            )
+            if removed:
+                results.append((key, str(cfg_path), True, f"{info['label']} 제거 완료"))
+        except Exception as exc:
+            results.append((key, str(cfg_path), False, f"{info['label']} 제거 실패: {exc}"))
+    return results
