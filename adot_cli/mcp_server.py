@@ -236,28 +236,39 @@ class AdotMCPServer:
         reader = in_stream or sys.stdin
         writer = out_stream or sys.stdout
 
-        for raw_line in reader:
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError as exc:
-                resp = _err(None, -32700, f"Parse error: {exc}")
-                writer.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                writer.flush()
-                continue
+        if in_stream is None and hasattr(sys.stdin, "isatty") and sys.stdin.isatty():
+            print(
+                "adot-all-cli MCP 서버 (stdio)가 JSON-RPC 입력을 대기 중입니다.\n"
+                "이 명령은 Claude Desktop / Cursor / Codex 등의 MCP 클라이언트 설정에서 실행하세요. (종료: Ctrl+C)",
+                file=sys.stderr,
+                flush=True,
+            )
 
-            if not isinstance(msg, dict):
-                resp = _err(None, -32600, "Invalid Request")
-                writer.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                writer.flush()
-                continue
+        try:
+            for raw_line in reader:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    resp = _err(None, -32700, f"Parse error: {exc}")
+                    writer.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                    writer.flush()
+                    continue
 
-            resp = self.handle_message(msg)
-            if resp is not None:
-                writer.write(json.dumps(resp, ensure_ascii=False) + "\n")
-                writer.flush()
+                if not isinstance(msg, dict):
+                    resp = _err(None, -32600, "Invalid Request")
+                    writer.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                    writer.flush()
+                    continue
+
+                resp = self.handle_message(msg)
+                if resp is not None:
+                    writer.write(json.dumps(resp, ensure_ascii=False) + "\n")
+                    writer.flush()
+        except KeyboardInterrupt:
+            return 0
         return 0
 
 
