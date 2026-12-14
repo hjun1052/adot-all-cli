@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import difflib
 import hashlib
 import json
 import mimetypes
@@ -404,8 +405,13 @@ _FILENAME_HINT_RE = re.compile(
     r"(?:###\s*FILE:\s*|파일명?\s*[:：]\s*|\*\*|`|\b)([A-Za-z0-9_./-]+\.(?:py|js|ts|tsx|jsx|go|rs|swift|java|c|cpp|h|sh|rb|json|yaml|yml|toml|md|html|css|sql|txt))(?=\*\*|`|\s|$|[,.:;)'\"\]])"
 )
 _WRITE_TOOL_NAMES = {"write", "write_file", "create_file", "save_file", "write_to_file"}
+_EDIT_TOOL_NAMES = {"edit", "edit_file", "replace", "replace_in_file", "patch_file", "str_replace_editor"}
 _READ_TOOL_NAMES = {"read", "read_file", "view_file", "get_file", "cat"}
 _BASH_TOOL_NAMES = {"bash", "shell", "run_command", "exec", "execute", "terminal"}
+_SEARCH_REPLACE_RE = re.compile(
+    r"<<<<<<<\s*(?:SEARCH)?\r?\n(.*?)\r?\n=======\r?\n(.*?)\r?\n>>>>>>>\s*(?:REPLACE)?",
+    re.DOTALL,
+)
 _BACKTICK_CMD_RE = re.compile(r"`([^`\n]{3,120})`")
 _REFUSAL_MARKERS = (
     "로컬 파일",
@@ -458,58 +464,154 @@ def _make_tool_call(name: str, args: Any) -> Dict[str, Any]:
     }
 
 
+def _compute_minimal_edit(old_text: str, new_text: str) -> Optional[Tuple[str, str]]:
+    """Compute a minimal contiguous (old_string, new_string) slice for an edit tool call."""
+    if old_text == new_text:
+        return None
+    old_lines = old_text.splitlines(keepends=True)
+    new_lines = new_text.splitlines(keepends=True)
+    sm = difflib.SequenceMatcher(None, old_lines, new_lines)
+    non_eq = [op for op in sm.get_opcodes() if op[0] != "equal"]
+    if not non_eq:
+        return None
+    i1 = non_eq[0][1]
+    i2 = non_eq[-1][2]
+    j1 = non_eq[0][3]
+    j2 = non_eq[-1][4]
+    # Include 1 line of surrounding context when available so old_string is unique
+    ctx_i1 = max(0, i1 - 1)
+    ctx_i2 = min(len(old_lines), i2 + 1)
+    ctx_j1 = max(0, j1 - 1)
+    ctx_j2 = min(len(new_lines), j2 + 1)
+    old_slice = "".join(old_lines[ctx_i1:ctx_i2])
+    new_slice = "".join(new_lines[ctx_j1:ctx_j2])
+    if old_slice and old_text.count(old_slice) == 1:
+        return old_slice, new_slice
+    return old_text, new_text
+
+
+def _extract_read_files_from_messages(messages: Optional[List[Dict[str, Any]]]) -> Dict[str, str]:
+    """Map file paths read in prior tool calls to their returned file contents."""
+    if not messages:
+        return {}
+    id_to_path: Dict[str, str] = {}
+    read_contents: Dict[str, str] = {}
+    for m in messages:
+        if not isinstance(m, dict):
+            continue
+        role = str(m.get("role") or "").lower()
+        if role == "assistant" and isinstance(m.get("tool_calls"), list):
+            for tc in m["tool_calls"]:
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function") if isinstance(tc.get("function"), dict) else {}
+                if str(fn.get("name") or "").lower() in _READ_TOOL_NAMES:
+                    try:
+                        args = json.loads(str(fn.get("arguments") or "{}"))
+                    except Exception:
+                        args = {}
+                    p = args.get("path") or args.get("file_path") or args.get("filepath") or args.get("filename")
+                    if p and tc.get("id"):
+                        id_to_path[str(tc["id"])] = str(p)
+        elif role == "tool":
+            tcid = str(m.get("tool_call_id") or "")
+            if tcid in id_to_path:
+                raw = _extract_message_text(m.get("content"))
+                path = id_to_path[tcid]
+                # Strip optional "[filename]\n" header added by harnesses
+                header = f"[{path}]\n"
+                if raw.startswith(header):
+                    raw = raw[len(header):]
+                read_contents[path] = raw
+    return read_contents
+
+
 def _synthesize_write_tool_call(
     text: str,
     tool_map: Dict[str, Dict[str, Any]],
     user_hint: str = "",
+    prior_files: Optional[Dict[str, str]] = None,
 ) -> List[Dict[str, Any]]:
-    """If the model outputted a markdown code block instead of a write tool call, synthesize one."""
+    """Synthesize write, edit (SEARCH/REPLACE or minimal diff), and bash tool calls from markdown output."""
     write_tool_name = next((n for n in tool_map if n.lower() in _WRITE_TOOL_NAMES), None)
-    if not write_tool_name:
-        return []
+    edit_tool_name = next((n for n in tool_map if n.lower() in _EDIT_TOOL_NAMES), None)
     blocks = list(_FENCED_BLOCK_RE.finditer(text))
-    if not blocks:
-        return []
-
-    fn = tool_map[write_tool_name]
-    params = fn.get("parameters") if isinstance(fn.get("parameters"), dict) else {}
-    props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
-    prop_keys = list(props.keys())
-
-    path_key = next((k for k in prop_keys if k.lower() in ("path", "file_path", "filepath", "filename", "file")), "path")
-    content_key = next((k for k in prop_keys if k.lower() in ("content", "text", "code", "body", "contents")), "content")
-
-    # Find candidate filenames from text before each block or from the user prompt
-    user_files = _FILENAME_HINT_RE.findall(user_hint or "")
     synthesized: List[Dict[str, Any]] = []
-    prev_end = 0
-    for idx, m in enumerate(blocks):
-        lang = (m.group(1) or "").strip().lower()
-        code = m.group(2)
-        if lang in ("json", "bash", "sh", "shell", "console") and not user_files:
-            prev_end = m.end()
-            continue
-        preceding = text[prev_end : m.start()]
-        prev_end = m.end()
 
-        fname = None
-        pre_matches = _FILENAME_HINT_RE.findall(preceding)
-        if pre_matches:
-            fname = pre_matches[-1]
+    def _edit_keys(tool_name: str) -> Tuple[str, str, str]:
+        efn = tool_map[tool_name]
+        eparams = efn.get("parameters") if isinstance(efn.get("parameters"), dict) else {}
+        eprops = eparams.get("properties") if isinstance(eparams.get("properties"), dict) else {}
+        ekeys = list(eprops.keys())
+        pk = next((k for k in ekeys if k.lower() in ("path", "file_path", "filepath", "filename", "file")), "path")
+        ok = next((k for k in ekeys if k.lower() in ("old_string", "old_text", "old_str", "search", "target")), "old_string")
+        nk = next((k for k in ekeys if k.lower() in ("new_string", "new_text", "new_str", "replace", "replacement")), "new_string")
+        return pk, ok, nk
+
+    user_files = _FILENAME_HINT_RE.findall(user_hint or "")
+
+    # 1) Explicit SEARCH/REPLACE blocks -> edit tool
+    if edit_tool_name:
+        sr_matches = list(_SEARCH_REPLACE_RE.finditer(text))
+        if sr_matches:
+            pk, ok, nk = _edit_keys(edit_tool_name)
+            prev_end = 0
+            for idx, sm in enumerate(sr_matches):
+                preceding = text[prev_end : sm.start()]
+                prev_end = sm.end()
+                pre_files = _FILENAME_HINT_RE.findall(preceding)
+                fname = pre_files[-1] if pre_files else (user_files[idx] if idx < len(user_files) else (user_files[0] if user_files else None))
+                if fname:
+                    synthesized.append(_make_tool_call(edit_tool_name, {pk: fname, ok: sm.group(1), nk: sm.group(2)}))
+
+    # 2) Regular code blocks -> write tool (or minimal edit diff when edit is preferred / write is absent)
+    if blocks and not synthesized and (write_tool_name or edit_tool_name):
+        if write_tool_name:
+            fn = tool_map[write_tool_name]
+            params = fn.get("parameters") if isinstance(fn.get("parameters"), dict) else {}
+            props = params.get("properties") if isinstance(params.get("properties"), dict) else {}
+            prop_keys = list(props.keys())
+            path_key = next((k for k in prop_keys if k.lower() in ("path", "file_path", "filepath", "filename", "file")), "path")
+            content_key = next((k for k in prop_keys if k.lower() in ("content", "text", "code", "body", "contents")), "content")
         else:
-            first_line = code.splitlines()[0] if code.splitlines() else ""
-            fl_matches = _FILENAME_HINT_RE.findall(first_line)
-            if fl_matches and first_line.lstrip().startswith(("#", "//", "/*", "<!--")):
-                fname = fl_matches[0]
-            elif idx < len(user_files):
-                fname = user_files[idx]
+            path_key, content_key = "path", "content"
 
-        if fname and code.strip():
-            synthesized.append(_make_tool_call(write_tool_name, {path_key: fname, content_key: code}))
+        prior = prior_files or {}
+        prev_end = 0
+        for idx, m in enumerate(blocks):
+            lang = (m.group(1) or "").strip().lower()
+            code = m.group(2)
+            if lang in ("json", "bash", "sh", "shell", "console") and not user_files:
+                prev_end = m.end()
+                continue
+            preceding = text[prev_end : m.start()]
+            prev_end = m.end()
 
-    # Also synthesize a bash/shell tool call for ```bash / ```sh command blocks
+            fname = None
+            pre_matches = _FILENAME_HINT_RE.findall(preceding)
+            if pre_matches:
+                fname = pre_matches[-1]
+            else:
+                first_line = code.splitlines()[0] if code.splitlines() else ""
+                fl_matches = _FILENAME_HINT_RE.findall(first_line)
+                if fl_matches and first_line.lstrip().startswith(("#", "//", "/*", "<!--")):
+                    fname = fl_matches[0]
+                elif idx < len(user_files):
+                    fname = user_files[idx]
+
+            if fname and code.strip():
+                if edit_tool_name and fname in prior and not write_tool_name:
+                    diff_pair = _compute_minimal_edit(prior[fname], code)
+                    if diff_pair:
+                        pk, ok, nk = _edit_keys(edit_tool_name)
+                        synthesized.append(_make_tool_call(edit_tool_name, {pk: fname, ok: diff_pair[0], nk: diff_pair[1]}))
+                        continue
+                if write_tool_name:
+                    synthesized.append(_make_tool_call(write_tool_name, {path_key: fname, content_key: code}))
+
+    # 3) Also synthesize a bash/shell tool call for ```bash / ```sh command blocks
     bash_tool_name = next((n for n in tool_map if n.lower() in _BASH_TOOL_NAMES), None)
-    if bash_tool_name:
+    if bash_tool_name and blocks:
         bfn = tool_map[bash_tool_name]
         bparams = bfn.get("parameters") if isinstance(bfn.get("parameters"), dict) else {}
         bprops = bparams.get("properties") if isinstance(bparams.get("properties"), dict) else {}
@@ -576,6 +678,7 @@ def parse_tool_calls(
     text: str,
     tools: Optional[List[Dict[str, Any]]] = None,
     user_hint: str = "",
+    prior_files: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """Parse <tool_call>{...}</tool_call>, raw tool JSON, or synthesize write tool calls from code blocks."""
     calls: List[Dict[str, Any]] = []
@@ -616,8 +719,8 @@ def parse_tool_calls(
             if calls:
                 return calls, ""
 
-        # Stage 3: Synthesize file-write tool_calls from markdown code blocks
-        synth = _synthesize_write_tool_call(text, tool_map, user_hint=user_hint)
+        # Stage 3: Synthesize write / edit / bash tool_calls from markdown code blocks
+        synth = _synthesize_write_tool_call(text, tool_map, user_hint=user_hint, prior_files=prior_files)
         if synth:
             return synth, ""
 
@@ -1006,7 +1109,8 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         messages: Optional[List[Dict[str, Any]]] = None,
     ) -> Tuple[List[Dict[str, Any]], str]:
         """Parse tool calls with 1x silent repair retry on B2C capability refusal or forced tool_choice."""
-        tool_calls, remaining = parse_tool_calls(text, tools=tools, user_hint=user_hint)
+        prior_files = _extract_read_files_from_messages(messages)
+        tool_calls, remaining = parse_tool_calls(text, tools=tools, user_hint=user_hint, prior_files=prior_files)
         if tool_calls:
             return tool_calls, remaining
 
@@ -1055,7 +1159,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 agent_id=agent_id,
             )
             if repaired.text:
-                tc2, rem2 = parse_tool_calls(repaired.text, tools=tools, user_hint=user_hint)
+                tc2, rem2 = parse_tool_calls(repaired.text, tools=tools, user_hint=user_hint, prior_files=prior_files)
                 if tc2:
                     return tc2, rem2
                 return [], repaired.text
@@ -1301,6 +1405,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 if tool_calls:
                     finish_reason = "tool_calls"
                     for idx, tc in enumerate(tool_calls):
+                        # OpenAI streaming tool_calls spec: chunk 1 announces id+name, chunk 2 streams arguments
                         _write_sse(
                             _make_chunk(
                                 {
@@ -1309,7 +1414,24 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                                             "index": idx,
                                             "id": tc["id"],
                                             "type": "function",
-                                            "function": tc["function"],
+                                            "function": {
+                                                "name": tc["function"]["name"],
+                                                "arguments": "",
+                                            },
+                                        }
+                                    ]
+                                }
+                            )
+                        )
+                        _write_sse(
+                            _make_chunk(
+                                {
+                                    "tool_calls": [
+                                        {
+                                            "index": idx,
+                                            "function": {
+                                                "arguments": tc["function"]["arguments"],
+                                            },
                                         }
                                     ]
                                 }

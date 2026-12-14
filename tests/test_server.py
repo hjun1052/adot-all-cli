@@ -387,6 +387,117 @@ class TestOpenAICompatServer(unittest.TestCase):
         self.assertEqual(json.loads(tcs[2]["function"]["arguments"])["command"], "python3 -m unittest -v")
         self.assertEqual(rem, "")
 
+    def test_harness_edit_search_replace_and_minimal_diff_synthesis(self) -> None:
+        from adot_cli.server import parse_tool_calls
+
+        edit_only_tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "edit",
+                    "description": "Edit a file by replacing old_string with new_string",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "old_string": {"type": "string"},
+                            "new_string": {"type": "string"},
+                        },
+                        "required": ["path", "old_string", "new_string"],
+                    },
+                },
+            }
+        ]
+
+        # 1) Explicit SEARCH/REPLACE block
+        sr_reply = (
+            "**app.py**\n"
+            "<<<<<<< SEARCH\n"
+            "return x + 1\n"
+            "=======\n"
+            "return x + 2\n"
+            ">>>>>>> REPLACE\n"
+        )
+        tcs, _ = parse_tool_calls(sr_reply, tools=edit_only_tools)
+        self.assertEqual(len(tcs), 1)
+        self.assertEqual(tcs[0]["function"]["name"], "edit")
+        args = json.loads(tcs[0]["function"]["arguments"])
+        self.assertEqual(args["path"], "app.py")
+        self.assertEqual(args["old_string"], "return x + 1")
+        self.assertEqual(args["new_string"], "return x + 2")
+
+        # 2) Full code block with prior_files -> minimal diff edit synthesis
+        prior = {"app.py": "def a():\n    return 1\n\ndef b():\n    return 2\n\ndef c():\n    return 3\n"}
+        full_reply = "**app.py**\n```python\ndef a():\n    return 1\n\ndef b():\n    return 20\n\ndef c():\n    return 3\n```\n"
+        tcs2, _ = parse_tool_calls(full_reply, tools=edit_only_tools, prior_files=prior)
+        self.assertEqual(len(tcs2), 1)
+        args2 = json.loads(tcs2[0]["function"]["arguments"])
+        self.assertEqual(args2["path"], "app.py")
+        self.assertIn("return 2", args2["old_string"])
+        self.assertIn("return 20", args2["new_string"])
+        # Verify applying the minimal patch yields exact target
+        patched = prior["app.py"].replace(args2["old_string"], args2["new_string"], 1)
+        self.assertIn("return 20", patched)
+        self.assertNotIn("return 2\n", patched)
+
+    def test_streaming_tool_calls_chunk_spec(self) -> None:
+        self.fake_client.chat.side_effect = None
+        self.fake_client.chat.return_value = ChatResult(
+            dialog_id="d-st",
+            conversation_id="conv-st",
+            text='<tool_call>{"name": "bash", "arguments": {"command": "echo ok"}}</tool_call>',
+            ended="done",
+        )
+        body = {
+            "model": "adot-all",
+            "stream": True,
+            "messages": [{"role": "user", "content": "echo ok 실행해줘"}],
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "bash",
+                        "description": "Run shell command",
+                        "parameters": {"type": "object", "properties": {"command": {"type": "string"}}},
+                    },
+                }
+            ],
+        }
+        req = urllib.request.Request(
+            self._url("/v1/chat/completions"),
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Authorization": "Bearer test-secret", "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            raw = resp.read().decode("utf-8")
+
+        # Accumulate OpenAI streaming deltas just like openai SDK / Cline / OpenCode
+        acc_name = ""
+        acc_args = ""
+        finish_reason = None
+        for line in raw.splitlines():
+            if not line.startswith("data: "):
+                continue
+            payload = line[6:].strip()
+            if payload == "[DONE]":
+                break
+            chunk = json.loads(payload)
+            ch = chunk["choices"][0]
+            if ch.get("finish_reason"):
+                finish_reason = ch["finish_reason"]
+            delta = ch.get("delta") or {}
+            for tc in delta.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    acc_name += fn["name"]
+                if fn.get("arguments"):
+                    acc_args += fn["arguments"]
+
+        self.assertEqual(finish_reason, "tool_calls")
+        self.assertEqual(acc_name, "bash")
+        self.assertEqual(json.loads(acc_args), {"command": "echo ok"})
+
     def test_harness_raw_json_tool_call_fallback(self) -> None:
         from adot_cli.server import parse_tool_calls
 

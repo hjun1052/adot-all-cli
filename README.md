@@ -44,9 +44,9 @@ $ adot mcp install
 
 - **Zero Dependencies**: `pip` 외부 라이브러리 없이 Python 3.9+ 표준 라이브러리만으로 즉시 실행 (macOS · Linux · Windows CI 전체 검증)
 - **무로그인 즉시 시작**: 공식 익명 세션 자동 발급·유지 (필요 시 `Copy as cURL` 한 줄로 개인 계정 연동)
-- **Drop-in OpenAI 호환 게이트웨이**: `/v1/chat/completions`, `/v1/responses`, SSE 스트리밍, `stream_options.include_usage`, **Tool Calling (`tools`)**, **JSON Mode**, **자동 멀티턴 세션 이어가기**, 내장 `/ui` 대시보드
-- **내장 MCP 서버 (`adot mcp`)**: 다른 AI 에이전트에서 에이닷올 실시간 한국어 웹검색과 노트를 표준 MCP 툴로 바로 호출
-- **실전 안정성**: SSE `Last-Event-ID` 자동 재연결, 지수 백오프 재시도, 연결 끊김 시 상위 스트림 자동 취소(`/cancel`), 원자적 쿠키/상태 저장
+- **Drop-in OpenAI 호환 게이트웨이 + 하네스 번역 레이어**: `/v1/chat/completions`, `/v1/responses`, RFC 9112 청크 SSE 스트리밍, `stream_options.include_usage`, **Tool Calling (`read`/`write`/`edit`/`bash` 코드블록·diff 자동 합성 + 거절 우회 리프레이밍 + 무음 복구 재시도)**, **JSON Mode**, **자동 멀티턴 세션 이어가기**, 내장 `/ui` 대시보드
+- **내장 MCP 서버 (`adot mcp`)**: 다른 AI 에이전트에서 에이닷올 실시간 한국어 웹검색과 노트를 표준 MCP 툴로 바로 호출 (`adot mcp install` 원클릭 등록)
+- **실전 안정성 & 터미널 UX**: 24-bit TrueColor 유니코드 하프블록 `A.ll` REPL 배너, SSE `Last-Event-ID` 자동 재연결, 지수 백오프 재시도, 연결 끊김 시 상위 스트림 자동 취소(`/cancel`), 원자적 쿠키/상태 저장
 
 ---
 

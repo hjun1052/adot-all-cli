@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "adot-all-cli"
-version = "0.1.0"
+version = "0.2.0"
 description = "Cross-platform CLI and OpenAI-compatible local server for SKT A.ll (all.adot.ai) — unofficial, educational project"
 readme = "README.md"
 license = { text = "MIT" }
