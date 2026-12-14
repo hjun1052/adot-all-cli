@@ -260,10 +260,12 @@ def build_coding_prompt(
 
 def run_test_command(test_cmd: str, work_dir: Path, timeout: int = 60) -> Tuple[int, str]:
     try:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         proc = subprocess.run(
             test_cmd,
             shell=True,
             cwd=str(work_dir),
+            env=env,
             capture_output=True,
             text=True,
             encoding="utf-8",
