@@ -25,6 +25,7 @@ $ git diff | adot -p commit
 $ adot -p review @adot_cli/*.py
 $ adot cmd "최근 7일간 바뀐 10MB 이상 파일 찾아줘"
 $ adot code --plan --test "python3 -m unittest -v" "CSV SQL 쿼리 엔진과 테스트 만들어줘"
+$ adot code -i --test "python3 -m unittest -v"  # 대화형 반복 코딩 세션 (code> )
 
 # 3) 로컬 OpenAI 호환 서버 + 웹 대시보드 (/ui)
 $ adot serve --port 8787

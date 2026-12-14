@@ -427,6 +427,7 @@ def run_coding_loop(
     test_cmd: Optional[str] = None,
     context_files: Optional[List[Path]] = None,
     project_context: Optional[str] = None,
+    conversation_id: Optional[str] = None,
     max_turns: int = 4,
     auto_approve: bool = False,
     plan_first: bool = False,
@@ -443,7 +444,7 @@ def run_coding_loop(
         if on_status:
             on_status(msg)
 
-    conv_id: Optional[str] = None
+    conv_id: Optional[str] = conversation_id
     all_written: List[str] = []
     last_test_out = ""
     test_passed: Optional[bool] = None

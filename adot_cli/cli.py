@@ -23,7 +23,7 @@ except ImportError:
 
 from . import __version__
 from .client import AdotAPIError, AdotClient, BASE_URL, DEFAULT_AGENT_ID, ChatResult, get_default_config_dir
-from .coder import FileEdit, run_coding_loop
+from .coder import FileEdit, run_coding_loop, scan_project_tree
 from .markdown import StreamingMarkdownRenderer
 from .mcp_server import (
     get_mcp_client_targets,
@@ -780,32 +780,19 @@ def _handle_code(rest: List[str]) -> int:
     p.add_argument("--cwd", default=".", help="작업 디렉터리 (기본값: 현재 폴더)")
     p.add_argument("-t", "--test", dest="test_cmd", default=None, help="자동 검증 명령 (예: 'python3 -m unittest -v')")
     p.add_argument("-f", "--file", dest="context_files", action="append", default=[], help="참고할 기존 파일 경로 (반복 지정 가능)")
+    p.add_argument("-i", "--interactive", action="store_true", help="대화형 반복 코딩 세션 유지 (후속 수정 지시 가능)")
     p.add_argument("--max-turns", type=int, default=4, help="최대 자가 수정 턴 수 (기본값: 4)")
     p.add_argument("-y", "--yes", action="store_true", help="확인 없이 파일 변경 자동 적용")
     p.add_argument("--plan", action="store_true", help="코드 작성 전 파일 구조/인터페이스 먼저 설계")
     p.add_argument("--no-context", action="store_true", help=".adot.md 자동 주입 비활성화")
     p.add_argument("--agent", default=DEFAULT_AGENT_ID, help=f"에이전트 ID (기본값: {DEFAULT_AGENT_ID})")
-    p.add_argument("task", nargs="+", help="구현할 기능 또는 수정 요청")
+    p.add_argument("task", nargs="*", help="구현할 기능 또는 수정 요청 (생략 시 대화형 모드 시작)")
     ns = p.parse_args(rest)
 
     work_dir = Path(ns.cwd).expanduser().resolve()
-    task_text = " ".join(ns.task).strip()
-    ctx_files: List[Path] = [Path(fp).expanduser() for fp in ns.context_files]
-
-    # Also resolve any @file mentions inside task_text into context_files
-    for m in _FILE_MENTION_RE.finditer(task_text):
-        raw_p = m.group(1).rstrip(".,;:!?)")
-        if "*" in raw_p or "?" in raw_p:
-            for gm in sorted(glob.glob(os.path.expanduser(raw_p), recursive=True))[:10]:
-                cand = Path(gm)
-                if cand.is_file() and cand not in ctx_files:
-                    ctx_files.append(cand)
-        else:
-            cand = Path(raw_p).expanduser()
-            if not cand.is_absolute():
-                cand = work_dir / cand
-            if cand.is_file() and cand not in ctx_files:
-                ctx_files.append(cand)
+    initial_task = " ".join(ns.task).strip()
+    interactive = ns.interactive or not initial_task
+    base_ctx_files: List[Path] = [Path(fp).expanduser() for fp in ns.context_files]
 
     proj_ctx_text: Optional[str] = None
     if not ns.no_context:
@@ -815,6 +802,9 @@ def _handle_code(rest: List[str]) -> int:
 
     client = AdotClient()
     use_color = _use_color(sys.stdout)
+    test_cmd: Optional[str] = ns.test_cmd
+    conv_id: Optional[str] = None
+    session_written: List[Path] = []
 
     def _on_status(msg: str) -> None:
         print(msg, flush=True)
@@ -829,32 +819,133 @@ def _handle_code(rest: List[str]) -> int:
             print()
             return "n"
 
-    result = run_coding_loop(
-        client=client,
-        task=task_text,
-        work_dir=work_dir,
-        test_cmd=ns.test_cmd,
-        context_files=ctx_files or None,
-        project_context=proj_ctx_text,
-        max_turns=max(1, ns.max_turns),
-        auto_approve=ns.yes,
-        plan_first=ns.plan,
-        agent_id=ns.agent,
-        use_color=use_color,
-        on_status=_on_status,
-        on_confirm=_on_confirm,
-    )
+    def _collect_ctx(task_text: str) -> List[Path]:
+        ctx = list(base_ctx_files)
+        for p_item in session_written:
+            if p_item.is_file() and p_item not in ctx:
+                ctx.append(p_item)
+        for m in _FILE_MENTION_RE.finditer(task_text):
+            raw_p = m.group(1).rstrip(".,;:!?)")
+            if "*" in raw_p or "?" in raw_p:
+                for gm in sorted(glob.glob(os.path.expanduser(raw_p), recursive=True))[:10]:
+                    cand = Path(gm)
+                    if cand.is_file() and cand not in ctx:
+                        ctx.append(cand)
+            else:
+                cand = Path(raw_p).expanduser()
+                if not cand.is_absolute():
+                    cand = work_dir / cand
+                if cand.is_file() and cand not in ctx:
+                    ctx.append(cand)
+        return ctx
 
+    def _execute_task(task_text: str, use_plan: bool) -> int:
+        nonlocal conv_id
+        ctx = _collect_ctx(task_text)
+        result = run_coding_loop(
+            client=client,
+            task=task_text,
+            work_dir=work_dir,
+            test_cmd=test_cmd,
+            context_files=ctx or None,
+            project_context=proj_ctx_text,
+            conversation_id=conv_id,
+            max_turns=max(1, ns.max_turns),
+            auto_approve=ns.yes,
+            plan_first=use_plan,
+            agent_id=ns.agent,
+            use_color=use_color,
+            on_status=_on_status,
+            on_confirm=_on_confirm,
+        )
+        conv_id = result.conversation_id or conv_id
+        for rel in result.written_files:
+            fp = work_dir / rel
+            if fp.is_file() and fp not in session_written:
+                session_written.append(fp)
+
+        print()
+        if result.written_files:
+            print(_c(f"생성/수정된 파일 ({len(result.written_files)}개): {', '.join(result.written_files)}", "1;32", sys.stdout))
+        if result.test_passed is True:
+            print(_c(f"최종 결과: 테스트 통과 (총 {result.turns}턴)", "1;32", sys.stdout))
+            return 0
+        if result.test_passed is False:
+            print(_c(f"최종 결과: {result.turns}턴 후에도 테스트 실패", "1;31", sys.stderr), file=sys.stderr)
+            return 1
+        return 0 if result.written_files else 1
+
+    if not interactive:
+        return _execute_task(initial_task, use_plan=ns.plan)
+
+    # Interactive follow-up coding session
+    print(_c(f"에이닷올 코딩 모드 ({work_dir})", "1;36", sys.stdout))
+    if test_cmd:
+        print(_c(f"자동 검증 명령: {test_cmd}", "2", sys.stdout))
+    print(_c("명령어: /files /test <명령> /new /help /exit (Ctrl+C 두 번 또는 Ctrl+D로 종료)", "2", sys.stdout))
     print()
-    if result.written_files:
-        print(_c(f"생성/수정된 파일 ({len(result.written_files)}개): {', '.join(result.written_files)}", "1;32", sys.stdout))
-    if result.test_passed is True:
-        print(_c(f"최종 결과: 테스트 통과 (총 {result.turns}턴)", "1;32", sys.stdout))
-        return 0
-    if result.test_passed is False:
-        print(_c(f"최종 결과: {result.turns}턴 후에도 테스트 실패", "1;31", sys.stderr), file=sys.stderr)
-        return 1
-    return 0 if result.written_files else 1
+
+    if initial_task:
+        _execute_task(initial_task, use_plan=ns.plan)
+        print()
+
+    last_ctrl_c: Optional[float] = None
+    while True:
+        try:
+            line = input(_c("code> ", "1;35", sys.stdout)).strip()
+            last_ctrl_c = None
+        except EOFError:
+            print()
+            break
+        except KeyboardInterrupt:
+            now = time.monotonic()
+            if last_ctrl_c is not None and (now - last_ctrl_c) <= 2.0:
+                print()
+                break
+            last_ctrl_c = now
+            print(f"\n{_c('종료하려면 Ctrl+C를 한 번 더 누르거나 Ctrl+D를 누르세요.', '2', sys.stdout)}")
+            continue
+
+        if not line:
+            continue
+
+        if line.startswith("/"):
+            parts = line.split(maxsplit=1)
+            cmd = parts[0].lower()
+            arg = parts[1].strip() if len(parts) > 1 else ""
+            if cmd in ("/exit", "/quit", "/q"):
+                break
+            elif cmd == "/help":
+                print(
+                    "  /files            작업 폴더 파일 목록 보기\n"
+                    "  /test <명령>      자동 검증 명령 변경 (비우면 해제)\n"
+                    "  /new              새 코딩 세션 시작\n"
+                    "  /exit             종료"
+                )
+            elif cmd == "/files":
+                files = scan_project_tree(work_dir)
+                print("\n".join(f"  - {f}" for f in files) if files else "  (파일 없음)")
+            elif cmd == "/test":
+                test_cmd = arg or None
+                print(f"자동 검증 명령: {test_cmd or '(해제됨)'}")
+            elif cmd == "/new":
+                conv_id = None
+                session_written.clear()
+                print(_c("새 코딩 세션을 시작합니다.", "32", sys.stdout))
+            else:
+                print(f"알 수 없는 명령어: {cmd} (/help 로 확인)")
+            print()
+            continue
+
+        try:
+            _execute_task(line, use_plan=False)
+        except KeyboardInterrupt:
+            print(f"\n{_c('[취소됨]', '33', sys.stderr)}")
+        except AdotAPIError as exc:
+            print(f"{_c('API 오류:', '31', sys.stderr)} {exc}", file=sys.stderr)
+        print()
+
+    return 0
 
 
 def _handle_cmd(rest: List[str]) -> int:
