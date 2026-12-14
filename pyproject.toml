@@ -3,12 +3,31 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "adot-cli"
+name = "adot-all-cli"
 version = "0.1.0"
-description = "Cross-platform CLI and OpenAI-compatible local server for SKT 에이닷올 (https://all.adot.ai)"
+description = "Cross-platform CLI and OpenAI-compatible local server for SKT A.ll (all.adot.ai) — unofficial, educational project"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.9"
 dependencies = []
+keywords = ["cli", "openai-compatible", "sse", "python", "adot"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/hjun1052/adot-all-cli"
+Repository = "https://github.com/hjun1052/adot-all-cli"
+Issues = "https://github.com/hjun1052/adot-all-cli/issues"
 
 [project.scripts]
 adot = "adot_cli.cli:main"
