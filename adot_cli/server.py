@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import difflib
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
@@ -561,6 +562,15 @@ def _is_capability_refusal(text: str) -> bool:
     return any(m in low for m in _REFUSAL_MARKERS)
 
 
+def _is_safe_rel_path(fname: str) -> bool:
+    """Reject absolute paths, Windows drive paths, and '..' traversal segments in synthesized tool paths."""
+    cleaned = fname.strip().replace("\\", "/")
+    if not cleaned or cleaned.startswith("/") or (len(cleaned) >= 2 and cleaned[1] == ":"):
+        return False
+    parts = [p for p in cleaned.split("/") if p]
+    return bool(parts) and all(p not in (".", "..") for p in parts)
+
+
 def _extract_tool_map(tools: Optional[List[Dict[str, Any]]]) -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
     if not tools:
@@ -693,7 +703,7 @@ def _synthesize_write_tool_call(
                 prev_end = sm.end()
                 pre_files = _FILENAME_HINT_RE.findall(preceding)
                 fname = pre_files[-1] if pre_files else (user_files[idx] if idx < len(user_files) else (user_files[0] if user_files else None))
-                if fname:
+                if fname and _is_safe_rel_path(fname):
                     synthesized.append(_make_tool_call(edit_tool_name, {pk: fname, ok: sm.group(1), nk: sm.group(2)}))
 
     # 2) Regular code blocks -> write tool (or minimal edit diff when edit is preferred / write is absent)
@@ -731,7 +741,7 @@ def _synthesize_write_tool_call(
                 elif idx < len(user_files):
                     fname = user_files[idx]
 
-            if fname and code.strip():
+            if fname and _is_safe_rel_path(fname) and code.strip():
                 non_empty_lines = [ln for ln in code.splitlines() if ln.strip()]
                 # Guard 1: Never clobber a previously written/read file with a tiny 1-3 line explanation snippet
                 if len(non_empty_lines) < 4 and fname in prior and len(prior[fname].splitlines()) >= 6:
@@ -798,7 +808,7 @@ def _synthesize_inspection_calls(
         seen: set = set()
         touched_paths = {val for (_, val) in done}
         for fname in _FILENAME_HINT_RE.findall(user_hint):
-            if fname not in seen and fname not in touched_paths:
+            if _is_safe_rel_path(fname) and fname not in seen and fname not in touched_paths:
                 seen.add(fname)
                 calls.append(_make_tool_call(read_tool_name, {path_key: fname}))
 
@@ -1001,7 +1011,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
             return True
         auth = self.headers.get("Authorization") or ""
         expected = f"Bearer {srv.api_key}"
-        if auth != expected:
+        if not hmac.compare_digest(auth, expected):
             self._send_openai_error(
                 401,
                 "Invalid API key.",
@@ -1217,6 +1227,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                     tools=tools,
                     tool_choice=tool_choice,
                     user_hint=user_hint,
+                    extra_sys=extra_sys,
                 )
             else:
                 self._handle_non_streaming_chat(
@@ -1236,6 +1247,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                     tools=tools,
                     tool_choice=tool_choice,
                     user_hint=user_hint,
+                    extra_sys=extra_sys,
                 )
             srv.record_request_log("POST", path, req_model, 200, int((time.monotonic() - t0) * 1000))
 
@@ -1370,6 +1382,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Any = "auto",
         user_hint: str = "",
+        extra_sys: str = "",
     ) -> None:
         srv: OpenAICompatServer = self.server  # type: ignore[assignment]
         try:
@@ -1382,7 +1395,13 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         except AdotAPIError as exc:
             # If auto-matched conversation expired (404), retry cleanly on a fresh conversation
             if exc.status == 404 and is_auto_conv:
-                fallback_prompt = build_prompt_from_messages(messages, has_existing_conversation=False)
+                fallback_prompt = build_prompt_from_messages(
+                    messages,
+                    has_existing_conversation=False,
+                    compact_tools=use_tools,
+                )
+                if extra_sys:
+                    fallback_prompt = f"{extra_sys}\n\n{fallback_prompt}"
                 try:
                     result = client.chat(
                         text=fallback_prompt,
@@ -1476,6 +1495,7 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
         tools: Optional[List[Dict[str, Any]]] = None,
         tool_choice: Any = "auto",
         user_hint: str = "",
+        extra_sys: str = "",
     ) -> None:
         srv: OpenAICompatServer = self.server  # type: ignore[assignment]
         # Validate auth/upload preconditions before sending 200 SSE headers
@@ -1558,7 +1578,13 @@ class OpenAICompatHandler(BaseHTTPRequestHandler):
                 )
             except AdotAPIError as exc:
                 if exc.status == 404 and is_auto_conv:
-                    fallback_prompt = build_prompt_from_messages(messages, has_existing_conversation=False)
+                    fallback_prompt = build_prompt_from_messages(
+                        messages,
+                        has_existing_conversation=False,
+                        compact_tools=use_tools,
+                    )
+                    if extra_sys:
+                        fallback_prompt = f"{extra_sys}\n\n{fallback_prompt}"
                     result = client.chat(
                         text=fallback_prompt,
                         conversation_id=None,

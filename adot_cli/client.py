@@ -436,29 +436,36 @@ class AdotClient:
                     except json.JSONDecodeError:
                         return raw
             except urllib.error.HTTPError as exc:
-                if exc.code == 401 and retry_auth and not auth_retried:
-                    auth_retried = True
-                    self.ensure_session(force_refresh=True)
-                    continue
-                if exc.code in TRANSIENT_HTTP_STATUSES and attempt < self.max_retries:
-                    time.sleep(self._retry_delay(attempt, exc.headers))
-                    last_exc = exc
-                    continue
-                err_body = ""
                 try:
-                    err_body = exc.read().decode("utf-8", errors="replace")
-                except Exception:
-                    pass
-                payload = None
-                try:
-                    payload = json.loads(err_body) if err_body else None
-                except json.JSONDecodeError:
-                    payload = err_body
-                raise AdotAPIError(
-                    _format_http_error(exc.code, method, path, err_body),
-                    status=exc.code,
-                    payload=payload,
-                ) from exc
+                    if exc.code == 401 and retry_auth and not auth_retried:
+                        auth_retried = True
+                        self.ensure_session(force_refresh=True)
+                        continue
+                    if exc.code in TRANSIENT_HTTP_STATUSES and attempt < self.max_retries:
+                        delay = self._retry_delay(attempt, exc.headers)
+                        last_exc = exc
+                        time.sleep(delay)
+                        continue
+                    err_body = ""
+                    try:
+                        err_body = exc.read().decode("utf-8", errors="replace")
+                    except Exception:
+                        pass
+                    payload = None
+                    try:
+                        payload = json.loads(err_body) if err_body else None
+                    except json.JSONDecodeError:
+                        payload = err_body
+                    raise AdotAPIError(
+                        _format_http_error(exc.code, method, path, err_body),
+                        status=exc.code,
+                        payload=payload,
+                    ) from exc
+                finally:
+                    try:
+                        exc.close()
+                    except Exception:
+                        pass
             except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, http.client.HTTPException) as exc:
                 last_exc = exc
                 if attempt < self.max_retries:
@@ -522,6 +529,11 @@ class AdotClient:
                     self._me_fetched_at = time.monotonic()
                     return me
                 except (urllib.error.HTTPError, urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
+                    if isinstance(exc, urllib.error.HTTPError):
+                        try:
+                            exc.close()
+                        except Exception:
+                            pass
                     last_exc = exc
                     if attempt < self.max_retries:
                         time.sleep(self._retry_delay(attempt))
@@ -666,20 +678,27 @@ class AdotClient:
                     parsed = json.loads(raw) if raw else {}
                 break
             except urllib.error.HTTPError as exc:
-                if exc.code in TRANSIENT_HTTP_STATUSES and attempt < self.max_retries:
-                    time.sleep(self._retry_delay(attempt, exc.headers))
-                    last_exc = exc
-                    continue
-                err_body = ""
                 try:
-                    err_body = exc.read().decode("utf-8", errors="replace")
-                except Exception:
-                    pass
-                raise AdotAPIError(
-                    _format_http_error(exc.code, "POST", "/api/v1/drive/files", err_body),
-                    status=exc.code,
-                    payload=err_body,
-                ) from exc
+                    if exc.code in TRANSIENT_HTTP_STATUSES and attempt < self.max_retries:
+                        delay = self._retry_delay(attempt, exc.headers)
+                        last_exc = exc
+                        time.sleep(delay)
+                        continue
+                    err_body = ""
+                    try:
+                        err_body = exc.read().decode("utf-8", errors="replace")
+                    except Exception:
+                        pass
+                    raise AdotAPIError(
+                        _format_http_error(exc.code, "POST", "/api/v1/drive/files", err_body),
+                        status=exc.code,
+                        payload=err_body,
+                    ) from exc
+                finally:
+                    try:
+                        exc.close()
+                    except Exception:
+                        pass
             except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
                 last_exc = exc
                 if attempt < self.max_retries:
@@ -740,16 +759,22 @@ class AdotClient:
                 content = resp.read()
                 ctype = resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as exc:
-            err_body = ""
             try:
-                err_body = exc.read().decode("utf-8", errors="replace")
-            except Exception:
-                pass
-            raise AdotAPIError(
-                _format_http_error(exc.code, "GET", url, err_body),
-                status=exc.code,
-                payload=err_body,
-            ) from exc
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace")
+                except Exception:
+                    pass
+                raise AdotAPIError(
+                    _format_http_error(exc.code, "GET", url, err_body),
+                    status=exc.code,
+                    payload=err_body,
+                ) from exc
+            finally:
+                try:
+                    exc.close()
+                except Exception:
+                    pass
 
         dest = Path(dest_path).expanduser()
         if dest.is_dir():

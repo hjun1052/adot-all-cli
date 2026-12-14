@@ -536,6 +536,12 @@ class TestOpenAICompatServer(unittest.TestCase):
         deduped = _dedupe_repetition(loop_text)
         self.assertLess(len(deduped), len(loop_text) // 3)
 
+        # 5) Path traversal & absolute path rejection in synthesized write/read tool calls
+        tcs_trav, _ = parse_tool_calls("**../../evil.py**\n```python\nprint(1)\n```", tools=tools)
+        self.assertEqual(tcs_trav, [])
+        tcs_abs, _ = parse_tool_calls("**/etc/hosts.py**\n```python\nprint(1)\n```", tools=tools)
+        self.assertEqual(tcs_abs, [])
+
     def test_auto_continue_stiches_truncated_code_and_synthesizes_write(self) -> None:
         from adot_cli.server import _has_unclosed_code_fence, _stitch_continuation
 
