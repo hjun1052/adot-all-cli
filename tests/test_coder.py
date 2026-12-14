@@ -146,6 +146,51 @@ class TestCoderHarness(unittest.TestCase):
             self.assertEqual(files, ["good.py"])
             self.assertIn("return 99", ctx)
 
+    def test_error_dedup_score_parsing_and_patch_sanitizer(self) -> None:
+        from adot_cli.coder import (
+            deduplicate_test_output,
+            extract_planned_files,
+            parse_test_score,
+        )
+
+        # 1. Score parsing
+        self.assertEqual(parse_test_score("Ran 17 tests in 0.01s\n\nFAILED (failures=2, errors=1)"), (14, 17))
+        self.assertEqual(parse_test_score("Ran 8 tests in 0.01s\n\nOK"), (8, 8))
+        self.assertEqual(parse_test_score("10 passed, 2 failed in 0.3s"), (10, 12))
+
+        # 2. Error deduplication collapses identical errors
+        sep = "=" * 70
+        dup_log = (
+            "test_a ... ERROR\ntest_b ... ERROR\n"
+            f"{sep}\nERROR: test_a\n---\nSyntaxError: bad token\n"
+            f"{sep}\nERROR: test_b\n---\nSyntaxError: bad token\n"
+        )
+        deduped = deduplicate_test_output(dup_log)
+        self.assertIn("동일 에러 2건", deduped)
+
+        # 3. Planned file extraction
+        plan = "- `parser.py`: tokenizer\n- engine.py: executor\n- test_csvql.py: tests\n"
+        self.assertEqual(extract_planned_files(plan), ["parser.py", "engine.py", "test_csvql.py"])
+
+        # 4. Patch marker contamination guard
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "a.py").write_text("x = 1\n", encoding="utf-8")
+            bad_patch = (
+                "### PATCH: a.py\n"
+                "```diff\n"
+                "<<<<<<< SEARCH\n"
+                "x = 1\n"
+                "=======\n"
+                "x = 2\n"
+                "=======\n"
+                ">>>>>>> REPLACE\n"
+                "```\n"
+            )
+            edits = parse_file_edits(bad_patch, work)
+            self.assertIsNotNone(edits[0].error)
+            self.assertIn("마커", edits[0].error or "")
+
 
 if __name__ == "__main__":
     unittest.main()

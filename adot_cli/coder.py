@@ -45,6 +45,9 @@ SEARCH_REPLACE_RE = re.compile(
     re.DOTALL,
 )
 
+_PATCH_MARKER_RE = re.compile(r"^(?:<<<<<<<\s*SEARCH|=======|>>>>>>>\s*REPLACE)\s*$", re.MULTILINE)
+_PLAN_FILE_RE = re.compile(r"^\s*[-*]\s+`?([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`?", re.MULTILINE)
+
 
 @dataclass
 class FileEdit:
@@ -141,6 +144,8 @@ def parse_file_edits(text: str, work_dir: Path) -> List[FileEdit]:
                 err = f"SEARCH 블록을 파일에서 찾지 못함 ({norm_rel})"
                 break
             updated = updated.replace(search_txt, replace_txt, 1)
+        if err is None and _PATCH_MARKER_RE.search(updated) and not _PATCH_MARKER_RE.search(old):
+            err = f"PATCH 마커(<<<<<<< / ======= / >>>>>>>)가 코드 본문에 섞임 ({norm_rel})"
         edits.append(FileEdit(rel_path=norm_rel, kind="patch", new_content=updated, old_content=old, error=err))
 
     return edits
@@ -313,6 +318,88 @@ def extract_error_context(output: str, work_dir: Path) -> Tuple[List[str], str]:
     return failing_files, "\n\n".join(snippets[:3])
 
 
+def deduplicate_test_output(output: str, max_chars: int = 1800) -> str:
+    """Compress repetitive unittest/pytest failure blocks by unique error signature."""
+    if "======================================================================" not in output:
+        return output[-max_chars:] if len(output) > max_chars else output
+
+    parts = output.split("======================================================================")
+    summary_head = parts[0].strip()
+    unique_blocks: Dict[str, Tuple[int, str]] = {}
+    order: List[str] = []
+
+    for blk in parts[1:]:
+        cleaned = blk.strip()
+        if not cleaned:
+            continue
+        lines = [l for l in cleaned.splitlines() if l.strip()]
+        # Signature: last non-divider error line (e.g. "SyntaxError: ..." or "AssertionError: ...")
+        sig = next(
+            (l.strip() for l in reversed(lines) if not l.startswith("---") and not l.startswith("Ran ") and not l.startswith("FAILED")),
+            lines[-1] if lines else cleaned[:80],
+        )
+        if sig in unique_blocks:
+            cnt, existing = unique_blocks[sig]
+            unique_blocks[sig] = (cnt + 1, existing)
+        else:
+            unique_blocks[sig] = (1, cleaned)
+            order.append(sig)
+
+    out_parts: List[str] = []
+    if summary_head:
+        head_lines = summary_head.splitlines()
+        out_parts.append("\n".join(head_lines[-20:]))
+
+    for sig in order:
+        cnt, blk = unique_blocks[sig]
+        tag = f" [동일 에러 {cnt}건 중 대표 1건]" if cnt > 1 else ""
+        out_parts.append(f"--- ERROR{tag} ---\n{blk}")
+
+    combined = "\n\n".join(out_parts)
+    if len(combined) > max_chars:
+        return combined[:max_chars] + "\n... (truncated)"
+    return combined
+
+
+def parse_test_score(output: str) -> Optional[Tuple[int, int]]:
+    """Parse (passed, total) test counts from unittest or pytest output."""
+    # unittest: "Ran 17 tests in 0.003s" + "FAILED (failures=2, errors=1)" or "OK"
+    m_ran = re.search(r"Ran (\d+) tests? in", output)
+    if m_ran:
+        total = int(m_ran.group(1))
+        if total == 0:
+            return (0, 0)
+        m_fail = re.search(r"FAILED \(([^)]+)\)", output)
+        if not m_fail:
+            return (total, total)
+        bad = 0
+        for num in re.findall(r"(?:failures|errors)=(\d+)", m_fail.group(1)):
+            bad += int(num)
+        return (max(0, total - bad), total)
+
+    # pytest: "12 passed, 2 failed"
+    p_m = re.search(r"(\d+) passed", output)
+    f_m = re.search(r"(\d+) failed", output)
+    e_m = re.search(r"(\d+) error", output)
+    if p_m or f_m or e_m:
+        passed = int(p_m.group(1)) if p_m else 0
+        failed = int(f_m.group(1)) if f_m else 0
+        errors = int(e_m.group(1)) if e_m else 0
+        return (passed, passed + failed + errors)
+
+    return None
+
+
+def extract_planned_files(plan_text: str) -> List[str]:
+    """Extract ordered file paths listed in a planning response."""
+    files: List[str] = []
+    for m in _PLAN_FILE_RE.finditer(plan_text):
+        rel = m.group(1).strip().lstrip("/")
+        if rel and rel not in files and ".." not in Path(rel).parts:
+            files.append(rel)
+    return files
+
+
 def run_test_command(test_cmd: str, work_dir: Path, timeout: int = 60) -> Tuple[int, str]:
     try:
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
@@ -362,25 +449,134 @@ def run_coding_loop(
     test_passed: Optional[bool] = None
     last_resp_text = ""
     always_apply = auto_approve
+    best_passed = -1
+    best_snapshot: Dict[str, str] = {}
 
-    # Optional planning phase for complex multi-file architectures
+    def _snapshot_files() -> Dict[str, str]:
+        snap: Dict[str, str] = {}
+        for rel in all_written:
+            p = work_dir / rel
+            if p.is_file():
+                try:
+                    snap[rel] = p.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    pass
+        return snap
+
+    def _restore_snapshot(snap: Dict[str, str]) -> None:
+        for rel, content in snap.items():
+            p = work_dir / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(content, encoding="utf-8")
+
+    # Optional planning phase + sequential 1-file-at-a-time generation
+    planned_files: List[str] = []
     if plan_first:
         _say("설계 단계: 파일 구조와 핵심 인터페이스를 먼저 계획 중...")
         plan_prompt = (
             "아래 요구사항을 구현하기 전에, 생성할 파일 목록과 각 파일의 핵심 클래스/함수 시그니처만 "
-            "간결하게 10줄 이내로 설계해줘 (코드는 아직 쓰지 마):\n\n" + task
+            "간결하게 설계해줘 (코드는 아직 쓰지 마).\n"
+            "파일 목록은 반드시 `- 파일명` 형식으로 먼저 적어줘:\n\n" + task
         )
         plan_res = client.chat(text=plan_prompt, agent_id=agent_id)
         conv_id = plan_res.conversation_id
         _say(f"설계 완료:\n{plan_res.text.strip()}\n")
+        planned_files = extract_planned_files(plan_res.text)
 
-    current_prompt = build_coding_prompt(
-        task=task,
-        work_dir=work_dir,
-        context_files=context_files,
-        project_context=project_context,
-        test_cmd=test_cmd,
-    )
+    # Sequential generation when >=2 planned files (dramatically reduces syntax typos on multi-file tasks)
+    if len(planned_files) >= 2 and always_apply:
+        _say(f"순차 생성 모드 ({len(planned_files)}개 파일): {', '.join(planned_files)}")
+        for target_file in planned_files:
+            _say(f"[생성] {target_file} 작성 중...")
+            existing_ctx = [work_dir / rel for rel in all_written if (work_dir / rel).is_file()]
+            file_prompt = build_coding_prompt(
+                task=(
+                    f"앞서 설계한 계획에 따라 오직 `{target_file}` 파일 1개만 완전하게 작성해줘.\n"
+                    f"다른 파일은 출력하지 말고 `### FILE: {target_file}` 블록만 출력해줘.\n\n"
+                    f"전체 요구사항 참고:\n{task}"
+                ),
+                work_dir=work_dir,
+                context_files=existing_ctx or context_files,
+                project_context=project_context,
+                test_cmd=test_cmd,
+            )
+            for _retry in range(2):
+                f_res = client.chat(text=file_prompt, conversation_id=conv_id, agent_id=agent_id)
+                conv_id = f_res.conversation_id
+                last_resp_text = f_res.text
+                f_edits = [e for e in parse_file_edits(f_res.text, work_dir) if not e.error]
+                if not f_edits:
+                    file_prompt = f"`### FILE: {target_file}` 형식으로 전체 코드를 출력해 주세요."
+                    continue
+                syn_errs: List[str] = []
+                for ed in f_edits:
+                    se = check_python_syntax(ed.rel_path, ed.new_content)
+                    if se:
+                        syn_errs.append(se)
+                        continue
+                    dest = work_dir / ed.rel_path
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(ed.new_content, encoding="utf-8")
+                    if ed.rel_path not in all_written:
+                        all_written.append(ed.rel_path)
+                    _say(render_diff(ed, use_color=use_color))
+                if not syn_errs:
+                    break
+                _say(f"문법 오류 감지 — {target_file} 즉시 재수정 중...")
+                file_prompt = (
+                    f"`{target_file}`에 문법 오류가 있어 다시 작성해 주세요 (`### FILE: {target_file}`):\n\n"
+                    f"```\n{syn_errs[0]}\n```"
+                )
+
+        # Run initial test immediately after sequential generation
+        if test_cmd and all_written:
+            _say(f"초기 검증 실행 중: {test_cmd}")
+            rc, output = run_test_command(test_cmd, work_dir)
+            last_test_out = output
+            score = parse_test_score(output)
+            if score is not None:
+                best_passed = score[0]
+                best_snapshot = _snapshot_files()
+                _say(f"초기 테스트 점수: {score[0]}/{score[1]}")
+            if rc == 0:
+                _say("초기 검증 바로 통과! (exit 0)")
+                return CodeRunResult(
+                    conversation_id=conv_id or "",
+                    turns=1,
+                    written_files=all_written,
+                    test_passed=True,
+                    last_test_output=output,
+                    last_response_text=last_resp_text,
+                )
+            deduped = deduplicate_test_output(output)
+            failing_files, err_snippets = extract_error_context(output, work_dir)
+            target_hint = (
+                f"정상인 다른 파일은 절대 다시 출력하지 말고, 오류가 발생한 파일({', '.join(failing_files)})만 "
+                if failing_files
+                else "문제가 있는 파일만 "
+            )
+            current_prompt = (
+                f"검증 명령 `{test_cmd}`가 실패했습니다 (exit {rc}).\n"
+                f"{target_hint}`### PATCH: 파일명` (SEARCH/REPLACE) 또는 `### FILE: 파일명`으로 수정해 주세요.\n\n"
+                + (f"{err_snippets}\n\n" if err_snippets else "")
+                + f"[중복 제거된 에러 로그]\n```\n{deduped}\n```"
+            )
+        else:
+            return CodeRunResult(
+                conversation_id=conv_id or "",
+                turns=1,
+                written_files=all_written,
+                test_passed=None,
+                last_response_text=last_resp_text,
+            )
+    else:
+        current_prompt = build_coding_prompt(
+            task=task,
+            work_dir=work_dir,
+            context_files=context_files,
+            project_context=project_context,
+            test_cmd=test_cmd,
+        )
 
     for turn in range(1, max_turns + 1):
         _say(f"[Turn {turn}/{max_turns}] 코드 생성 중...")
@@ -483,19 +679,36 @@ def run_coding_loop(
             )
 
         test_passed = False
-        tail = output[-1600:] if len(output) > 1600 else output
+        score = parse_test_score(output)
+        rollback_note = ""
+        if score is not None:
+            cur_passed, cur_total = score
+            _say(f"테스트 점수: {cur_passed}/{cur_total} (최고 기록: {max(best_passed, cur_passed)}/{cur_total})")
+            if cur_passed > best_passed:
+                best_passed = cur_passed
+                best_snapshot = _snapshot_files()
+            elif best_snapshot and cur_passed < best_passed:
+                _restore_snapshot(best_snapshot)
+                _say(f"점수 퇴보 감지 ({best_passed} -> {cur_passed}) — 이전 최고 상태로 자동 롤백!")
+                rollback_note = (
+                    f"주의: 방금 수정으로 테스트 통과 수가 {best_passed}개에서 {cur_passed}개로 줄어 "
+                    "이전 최고 상태로 롤백했습니다. 기존 통과 테스트를 깨뜨리지 않도록 수정하세요.\n"
+                )
+
+        deduped = deduplicate_test_output(output)
         failing_files, err_snippets = extract_error_context(output, work_dir)
         target_hint = (
             f"정상인 다른 파일은 절대 다시 출력하지 말고, 오류가 발생한 파일({', '.join(failing_files)})만 "
             if failing_files
             else "문제가 있는 파일만 "
         )
-        _say(f"검증 실패 (exit {rc}) — 자가 수정 시도 중...\n{tail[:400]}")
+        _say(f"검증 실패 (exit {rc}) — 자가 수정 시도 중...\n{deduped[:400]}")
         current_prompt = (
             f"검증 명령 `{test_cmd}`가 실패했습니다 (exit {rc}).\n"
+            f"{rollback_note}"
             f"{target_hint}`### PATCH: 파일명` (SEARCH/REPLACE) 또는 `### FILE: 파일명`으로 수정해 주세요.\n\n"
             + (f"{err_snippets}\n\n" if err_snippets else "")
-            + f"[에러 로그]\n```\n{tail}\n```"
+            + f"[중복 제거된 에러 로그]\n```\n{deduped}\n```"
         )
 
     return CodeRunResult(
