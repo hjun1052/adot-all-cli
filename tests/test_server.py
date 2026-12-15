@@ -612,6 +612,43 @@ class TestOpenAICompatServer(unittest.TestCase):
         compile(args["content"], "app.py", "exec")
         self.assertEqual(args["content"].count("def mul(a, b):"), 1)
 
+    def test_filenameless_creation_prompt_infers_filename_and_catches_refusal(self) -> None:
+        from adot_cli.server import _is_capability_refusal, parse_tool_calls
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "write",
+                    "description": "Write file",
+                    "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}},
+                },
+            }
+        ]
+        bare_code = (
+            "```python\n"
+            "import pygame\n"
+            "pygame.init()\n"
+            "screen = pygame.display.set_mode((300, 600))\n"
+            "running = True\n"
+            "while running:\n"
+            "    running = False\n"
+            "pygame.quit()\n"
+            "```\n"
+        )
+        # 1) Creation intent without explicit filename infers tetris.py
+        calls, _ = parse_tool_calls(bare_code, tools=tools, user_hint="파이썬으로 테트리스 만들어서 띄워줘")
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["function"]["name"], "write")
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"])["path"], "tetris.py")
+
+        # 2) Pure Q&A prompt must NOT synthesize a file write
+        calls_qa, _ = parse_tool_calls(bare_code, tools=tools, user_hint="파이썬 pygame 기본 구조가 뭐야?")
+        self.assertEqual(calls_qa, [])
+
+        # 3) Refusal phrasing caught
+        self.assertTrue(_is_capability_refusal("파이썬 테트리스 코드를 직접 파일로 만들거나 실행해 드리기는 어려워요."))
+
     def test_harness_raw_json_tool_call_fallback(self) -> None:
         from adot_cli.server import parse_tool_calls
 

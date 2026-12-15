@@ -408,8 +408,8 @@ def format_tools_instruction(tools: List[Dict[str, Any]], tool_choice: Any = "au
         "중요 규칙:\n"
         "1. 웹 검색을 절대 하지 말고, 즉시 간결하게 응답하세요.\n"
         "2. 실제 파일 읽기/쓰기 및 명령 실행은 외부 프로그램이 처리합니다. 거절하지 마세요.\n"
-        "3. 파일을 작성/수정할 때는 **파일명**과 전체 코드블록(```)을, 명령 실행은 ```bash 블록을, "
-        '또는 `<tool_call>{"name": "액션이름", "arguments": {...}}</tool_call>` 형식을 바로 출력하세요.\n\n'
+        "3. 파일을 작성/수정할 때는 **파일명**(미지정 시 tetris.py, main.py 등 직접 지정)과 생략·뼈대 없는 **완전한 실행 가능 전체 코드블록(```)**을, "
+        '명령 실행은 ```bash 블록을, 또는 `<tool_call>{"name": "액션이름", "arguments": {...}}</tool_call>` 형식을 바로 출력하세요.\n\n'
         "[사용 가능한 액션 (*는 필수)]\n"
         + "\n".join(f"- {s}" for s in specs)
         + ("\n" + forced_note if forced_note else "")
@@ -459,6 +459,12 @@ _REFUSAL_MARKERS = (
     "실행이 어려워",
     "확인해 드릴 수는 없",
     "파일을 직접",
+    "직접 파일로",
+    "만들거나 실행",
+    "실행해 드리",
+    "실행해 드릴",
+    "띄워 드리",
+    "띄워 드릴",
     "고칠 수는 없",
     "파일을 생성할 수 없",
     "파일을 수정할 수 없",
@@ -477,6 +483,60 @@ _REFUSAL_MARKERS = (
     "cannot directly modify",
     "cannot write files",
 )
+
+
+_LANG_TO_EXT = {
+    "python": ".py",
+    "py": ".py",
+    "javascript": ".js",
+    "js": ".js",
+    "typescript": ".ts",
+    "ts": ".ts",
+    "tsx": ".tsx",
+    "jsx": ".jsx",
+    "html": ".html",
+    "css": ".css",
+    "go": ".go",
+    "rust": ".rs",
+    "rs": ".rs",
+    "swift": ".swift",
+    "java": ".java",
+    "c": ".c",
+    "cpp": ".cpp",
+    "c++": ".cpp",
+    "ruby": ".rb",
+    "rb": ".rb",
+    "sql": ".sql",
+}
+
+_CREATION_INTENT_RE = re.compile(
+    r"(만들|작성|구현|띄워|실행|돌려|짜줘|써줘|생성|create|build|write|make|run|launch|implement)",
+    re.IGNORECASE,
+)
+
+_KEYWORD_BASENAMES = (
+    (("테트리스", "tetris"), "tetris"),
+    (("스네이크", "뱀", "snake"), "snake"),
+    (("계산기", "calculator", "calc"), "calc"),
+    (("투두", "할일", "todo"), "todo"),
+    (("벽돌", "breakout", "pong", "퐁"), "game"),
+    (("게임", "game"), "game"),
+    (("서버", "server", "api"), "server"),
+    (("크롤러", "스크래퍼", "crawler", "scraper"), "scraper"),
+    (("챗봇", "chatbot", "bot"), "bot"),
+)
+
+
+def _infer_default_filename(lang: str, user_hint: str) -> Optional[str]:
+    """Infer a sensible relative filename when the user asked to build/run code without naming a file."""
+    ext = _LANG_TO_EXT.get((lang or "").strip().lower())
+    if not ext or not user_hint or not _CREATION_INTENT_RE.search(user_hint):
+        return None
+    low = user_hint.lower()
+    for keys, base in _KEYWORD_BASENAMES:
+        if any(k in low for k in keys):
+            return f"{base}{ext}"
+    return "index.html" if ext == ".html" else f"main{ext}"
 
 
 def _has_unclosed_code_fence(text: str) -> bool:
@@ -744,6 +804,8 @@ def _synthesize_write_tool_call(
                     fname = fl_matches[0]
                 elif idx < len(user_files):
                     fname = user_files[idx]
+                elif len([ln for ln in code.splitlines() if ln.strip()]) >= 6:
+                    fname = _infer_default_filename(lang, user_hint)
 
             if fname and _is_safe_rel_path(fname) and code.strip():
                 non_empty_lines = [ln for ln in code.splitlines() if ln.strip()]
