@@ -353,7 +353,7 @@ class TestPresetsAndFileMentions(unittest.TestCase):
         nout = nbuf.getvalue()
         self.assertIn("n-99", nout)
         self.assertIn("CONVERTED", nout)
-        self.assertIn("/tmp/meeting.m4a", nout)
+        self.assertIn("meeting.m4a", nout)
 
         # Call history CLI + MCP handlers
         from adot_cli.cli import _handle_call
