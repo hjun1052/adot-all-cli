@@ -1,141 +1,74 @@
 <!doctype html>
 <html lang="ko">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>adot-all-cli: 에이닷올 CLI, 로컬 OpenAI 호환 서버, MCP 서버</title>
-  <meta name="description" content="외부 패키지 0개(Python 3.9+ 표준 라이브러리)로 에이닷올(all.adot.ai)을 터미널 CLI, 로컬 OpenAI 호환 API 서버(/v1), Claude Desktop·Cursor·Codex용 MCP 서버로 연결하는 비공식 학습 프로젝트입니다.">
-  <meta name="keywords" content="에이닷 CLI, 에이닷올 CLI, adot-all-cli, adot cli, 에이닷 OpenAI API, 에이닷 MCP, Claude Desktop MCP, Cursor OpenAI Compatible, Open WebUI, Python OpenAI 프록시, 한국어 AI CLI">
-  <meta name="author" content="hjun1052">
-  <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
-  <meta name="theme-color" content="#f7f9fc">
-  <meta name="google-site-verification" content="XGrhtRwms4tTW7HyaE7XHIc2gG5BI-7yCKSFDv74REA">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="google-site-verification" content="XGrhtRwms4tTW7HyaE7XHIc2gG5BI-7yCKSFDv74REA" />
+  <title>에이닷올 CLI (adot-all-cli) — SKT 에이닷올 터미널 CLI · OpenAI API · AI 노트 · 통화 내역 · MCP</title>
+  <meta name="description" content="SKT 에이닷올(all.adot.ai)을 로그인 없이 바로 쓰는 의존성 0개 Python CLI, OpenAI 호환 로컬 서버(:8787), AI 음성 노트 전사, AI 대리 통화 내역 조회, 9종 도구 MCP 서버까지 한 번에 연결하세요." />
+  <meta name="keywords" content="에이닷올 CLI, adot-all-cli, SKT 에이닷올, all.adot.ai, 에이닷올 API, OpenAI 호환 서버, 에이닷 노트 CLI, 에이닷 통화 내역, MCP 서버, Claude Desktop, Cursor, 한국 모두의 AI" />
+  <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
+  <link rel="canonical" href="https://hjun1052.github.io/adot-all-cli/" />
+  <link rel="alternate" hreflang="ko" href="https://hjun1052.github.io/adot-all-cli/" />
+  <link rel="alternate" hreflang="en" href="https://hjun1052.github.io/adot-all-cli/en/" />
+  <link rel="alternate" hreflang="x-default" href="https://hjun1052.github.io/adot-all-cli/" />
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="stylesheet" href="assets/style.css" />
 
-  <link rel="canonical" href="https://hjun1052.github.io/adot-all-cli/">
-  <link rel="alternate" hreflang="ko" href="https://hjun1052.github.io/adot-all-cli/">
-  <link rel="alternate" hreflang="en" href="https://hjun1052.github.io/adot-all-cli/en/">
-  <link rel="alternate" hreflang="x-default" href="https://hjun1052.github.io/adot-all-cli/">
-  <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website" />
+  <meta property="og:locale" content="ko_KR" />
+  <meta property="og:locale:alternate" content="en_US" />
+  <meta property="og:site_name" content="에이닷올 CLI (adot-all-cli)" />
+  <meta property="og:title" content="에이닷올 CLI — SKT 에이닷올 터미널 · OpenAI API(:8787) · 노트 · 통화 · MCP" />
+  <meta property="og:description" content="SKT 에이닷올을 의존성 0개 Python CLI, OpenAI 호환 API, AI 노트 전사, 통화 내역, 9종 MCP 서버로 사용하세요." />
+  <meta property="og:url" content="https://hjun1052.github.io/adot-all-cli/" />
+  <meta property="og:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="에이닷올 CLI (adot-all-cli) — SKT 에이닷올 CLI · OpenAI API · MCP" />
+  <meta name="twitter:description" content="무로그인 즉시 대화, OpenAI 호환 서버(:8787), AI 노트 전사, 통화 내역, 9종 MCP 서버." />
+  <meta name="twitter:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png" />
 
-  <!-- Open Graph -->
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="adot-all-cli">
-  <meta property="og:locale" content="ko_KR">
-  <meta property="og:locale:alternate" content="en_US">
-  <meta property="og:url" content="https://hjun1052.github.io/adot-all-cli/">
-  <meta property="og:title" content="adot-all-cli: 에이닷올 CLI, OpenAI 호환 로컬 서버, MCP 서버">
-  <meta property="og:description" content="Python 3.9+ 표준 라이브러리만으로 에이닷올(all.adot.ai)을 CLI, OpenAI 호환 프록시(/v1), MCP 서버로 연결하는 오픈소스 도구.">
-  <meta property="og:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="adot-all-cli 터미널 CLI, OpenAI 프록시, MCP 서버 미리보기">
-
-  <!-- Twitter Card -->
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="adot-all-cli: 에이닷올 CLI, OpenAI 호환 서버, MCP 서버">
-  <meta name="twitter:description" content="외부 의존성 0개 Python 3.9+로 구성한 에이닷올 CLI, OpenAI 호환 게이트웨이, MCP 서버.">
-  <meta name="twitter:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png">
-
-  <!-- Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;600&family=IBM+Plex+Sans+KR:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./assets/css/page.css">
-
-  <!-- Structured Data (JSON-LD) -->
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "WebSite",
-        "name": "adot-all-cli",
+        "name": "에이닷올 CLI (adot-all-cli)",
         "url": "https://hjun1052.github.io/adot-all-cli/",
-        "inLanguage": "ko"
+        "inLanguage": "ko-KR"
       },
       {
         "@type": "SoftwareApplication",
         "name": "adot-all-cli",
-        "alternateName": ["에이닷올 CLI", "에이닷 CLI", "adot cli"],
+        "alternateName": ["에이닷올 CLI", "adot"],
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "0.3.0",
         "programmingLanguage": "Python",
+        "softwareVersion": "0.3.0",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://hjun1052.github.io/adot-all-cli/",
         "codeRepository": "https://github.com/hjun1052/adot-all-cli",
-        "downloadUrl": "https://github.com/hjun1052/adot-all-cli/releases/tag/v0.3.0",
-        "description": "외부 의존성 없이 Python 3.9+ 표준 라이브러리만으로 에이닷올(all.adot.ai)을 터미널 CLI, 로컬 OpenAI 호환 서버, MCP 서버로 연결하는 비공식 학습 프로젝트.",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "KRW"
-        }
-      },
-      {
-        "@type": "HowTo",
-        "name": "adot-all-cli 설치 및 실행 방법",
-        "description": "macOS, Linux, Windows 환경에서 adot-all-cli를 설치하고 CLI, OpenAI 호환 서버, MCP 서버를 실행하는 방법",
-        "step": [
-          {
-            "@type": "HowToStep",
-            "name": "원라인 스크립트로 설치",
-            "text": "macOS/Linux는 curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash, Windows PowerShell은 irm https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.ps1 | iex 명령으로 설치합니다."
-          },
-          {
-            "@type": "HowToStep",
-            "name": "터미널에서 바로 질문 또는 OpenAI 서버 실행",
-            "text": "adot 명령으로 바로 대화하거나 adot serve --port 8787로 로컬 OpenAI 호환 서버를 시작합니다."
-          },
-          {
-            "@type": "HowToStep",
-            "name": "Claude Desktop이나 Cursor에 MCP 등록",
-            "text": "adot mcp install 명령을 실행하면 설치된 AI 앱을 감지해 9개의 MCP 툴을 자동 등록합니다."
-          }
-        ]
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "KRW" },
+        "description": "SKT 에이닷올(all.adot.ai) 전용 의존성 0개 CLI, OpenAI 호환 로컬 서버(:8787), AI 노트 전사, AI 대리 통화 내역 조회, 9종 도구 MCP 서버."
       },
       {
         "@type": "FAQPage",
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "로그인이나 API 키 없이 바로 사용할 수 있나요?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "네. 기본 실행 시 에이닷올의 익명 게스트 세션을 자동으로 발급하고 유지하므로 텍스트 채팅, 스트리밍, 실시간 한국어 웹 검색, 로컬 OpenAI 서버, MCP 툴을 별도 로그인 없이 바로 테스트할 수 있습니다. 파일 첨부와 에이닷올 노트 조회에는 개인 계정 쿠키 연동(adot auth import-curl)이 필요합니다."
-            }
+            "name": "에이닷올 CLI는 로그인 없이 바로 쓸 수 있나요?",
+            "acceptedAnswer": { "@type": "Answer", "text": "네. 일반 대화, 웹 검색 스트리밍, OpenAI 호환 로컬 서버(:8787)는 익명 세션을 자동 발급하므로 로그인 없이 즉시 무료로 사용할 수 있습니다." }
           },
           {
             "@type": "Question",
-            "name": "Python OpenAI SDK, Open WebUI, Cursor와 어떻게 연동하나요?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "adot serve --port 8787을 실행한 뒤 Base URL을 http://127.0.0.1:8787/v1, 모델 이름을 adot-all로 지정하면 됩니다. /v1/chat/completions, /v1/responses, SSE 스트리밍, Tool Calling, JSON Mode, 자동 멀티턴 세션 유지를 지원합니다."
-            }
+            "name": "로그인하면 어떤 전용 기능이 열리나요?",
+            "acceptedAnswer": { "@type": "Answer", "text": "SKT 에이닷올 계정 쿠키를 연동하면 대화 히스토리 관리, AI 음성 노트 업로드·전사·요약(adot note), AI 대리 통화 내역 조회(adot call), 그리고 9종 MCP 도구 전체를 사용할 수 있습니다." }
           },
           {
             "@type": "Question",
-            "name": "Claude Desktop이나 Codex CLI에 MCP 서버를 어떻게 추가하나요?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "터미널에서 adot mcp install을 실행하면 Claude Desktop, Cursor, Claude Code, Codex CLI, Antigravity 설정 파일을 감지해 기존 설정을 유지한 채 adot-all MCP 서버를 자동 등록합니다."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "외부 파이썬 라이브러리를 설치해야 하나요?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "아니요. 외부 의존성이 0개이며 Python 3.9 이상 표준 라이브러리만으로 동작합니다. macOS, Linux, Windows 환경의 GitHub Actions CI에서 43개 단위 테스트로 검증됩니다."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "SK텔레콤 공식 프로젝트인가요?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "아니요. SK텔레콤 및 에이닷올과 무관한 개인 비공식·학습 목적 프로젝트입니다. 상업적 용도나 대량 자동화 호출에는 사용하지 마세요."
-            }
+            "name": "modu-ai-cli(모두의 AI 통합 CLI)와 어떤 차이가 있나요?",
+            "acceptedAnswer": { "@type": "Answer", "text": "modu-ai-cli는 에이닷올·이음큐브·톡톡박사 3사를 자동 폴백·병렬 비교하는 통합 라우터이고, adot-all-cli는 AI 노트, 통화 내역, 대화 관리 등 에이닷올 고유 기능까지 깊이 다루는 전용 CLI입니다." }
           }
         ]
       }
@@ -143,399 +76,362 @@
   }
   </script>
 </head>
-<body>
-  <header class="site-header">
-    <div class="container nav-bar">
-      <a class="brand" href="./" aria-label="adot-all-cli 홈">
-        <img class="brand-mark" src="./assets/favicon.svg" alt="" width="24" height="24">
-        <span>adot-all-cli</span>
-      </a>
+<body class="theme-adot">
+  <div class="bg-mesh" aria-hidden="true"></div>
+  <div class="bg-grid" aria-hidden="true"></div>
 
-      <div class="nav-search">
-        <div class="search-wrap">
-          <label class="visually-hidden" for="page-search">명령어, 엔드포인트, FAQ 필터</label>
-          <input id="page-search" class="search-input" type="search" placeholder="명령어, 엔드포인트, FAQ 필터 (예: mcp, /v1, note)" data-page-search autocomplete="off">
+  <header class="nav-wrap">
+    <div class="container nav">
+      <details class="suite-switcher">
+        <summary aria-label="CLI 제품 전환 메뉴">
+          <span class="suite-ico"><img class="adot-mini" src="assets/adot-logo.svg" alt="에이닷올" /></span>
+          <span>에이닷올 CLI</span>
+          <span class="brand-sub">v0.3.0</span>
+          <svg class="suite-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </summary>
+        <div class="suite-menu" role="menu">
+          <div class="suite-menu-head">한국 모두의 AI CLI 패밀리</div>
+          <a class="suite-item" href="https://hjun1052.github.io/modu-ai-cli/" role="menuitem">
+            <span class="suite-ico modu">&gt;_</span>
+            <span class="suite-info">
+              <strong>모두의 AI CLI</strong>
+              <span>3사 통합 OpenRouter 게이트웨이 · 병렬 비교</span>
+            </span>
+          </a>
+          <a class="suite-item active" href="https://hjun1052.github.io/adot-all-cli/" role="menuitem">
+            <span class="suite-ico"><img class="adot-mini" src="assets/adot-logo.svg" alt="에이닷올" /></span>
+            <span class="suite-info">
+              <strong>에이닷올 CLI <span class="suite-cur">현재</span></strong>
+              <span>SKT 에이닷올 전용 · 노트 · 통화 · 9종 MCP</span>
+            </span>
+          </a>
+          <a class="suite-item" href="https://hjun1052.github.io/eeumcube-cli/" role="menuitem">
+            <span class="suite-ico"><img src="assets/eeum-icon.png" alt="이음큐브" /></span>
+            <span class="suite-info">
+              <strong>이음큐브 CLI</strong>
+              <span>다음 이음큐브 전용 · 4단계 조사 · 무료 TTS</span>
+            </span>
+          </a>
         </div>
-      </div>
+      </details>
 
-      <nav class="nav-links" aria-label="주요 메뉴">
-        <a class="nav-link" href="#workflows">사용 예시</a>
-        <a class="nav-link" href="#endpoints">API 명세</a>
-        <a class="nav-link" href="#faq">FAQ</a>
-        <a class="nav-link" href="./en/" hreflang="en">English</a>
-        <a class="nav-link" href="https://github.com/hjun1052/adot-all-cli" rel="noopener noreferrer">GitHub</a>
+      <nav class="nav-links" aria-label="주요 섹션">
+        <a href="#features">핵심 기능</a>
+        <a href="#quickstart">설치 · SDK</a>
+        <a href="#mcp">9종 MCP</a>
+        <a href="#faq">FAQ</a>
       </nav>
+
+      <div class="nav-actions">
+        <a class="pill-btn" href="en/" hreflang="en">EN</a>
+        <a class="pill-btn primary" href="https://github.com/hjun1052/adot-all-cli" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.1c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.05 11.05 0 0 1 5.8 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+          GitHub
+        </a>
+      </div>
     </div>
   </header>
 
-  <main>
-    <section class="hero" aria-labelledby="hero-heading">
-      <div class="container hero-grid">
-        <div class="hero-copy">
-          <h1 id="hero-heading" class="hero-title">에이닷올을 터미널, OpenAI API, MCP로</h1>
-          <p class="lead hero-lead">외부 패키지 없이 Python 3.9+ 표준 라이브러리만으로 <code class=\"mono\">all.adot.ai</code>를 CLI, 로컬 OpenAI 호환 서버, MCP 서버로 연결합니다.</p>
-
-          <div class="cut install-box">
-            <div class="install-row">
-              <div class="tray" role="group" aria-label="운영체제별 설치 명령 선택">
-                <button type="button" class="key key--compact" data-os-tab aria-pressed="true" data-cmd="curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash">macOS / Linux</button>
-                <button type="button" class="key key--compact" data-os-tab aria-pressed="false" data-cmd="irm https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.ps1 | iex">Windows</button>
-                <button type="button" class="key key--compact" data-os-tab aria-pressed="false" data-cmd="pip install git+https://github.com/hjun1052/adot-all-cli.git">pip</button>
-              </div>
-              <span class="copy-feedback" data-os-feedback aria-live="polite"></span>
-            </div>
-
-            <div class="install-cmd">
-              <code data-os-cmd>curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash</code>
-            </div>
-
-            <div class="hero-actions">
-              <button type="button" class="key key--primary" data-copy-os data-copied="클립보드에 복사됨" data-failed="직접 선택해 복사해 주세요">설치 명령 복사</button>
-              <a class="key" href="https://github.com/hjun1052/adot-all-cli" rel="noopener noreferrer">GitHub 저장소 보기</a>
-            </div>
-          </div>
-
-          <p class="notice-line">비공식 개인 학습 프로젝트입니다. SK텔레콤 및 에이닷올과 무관합니다.</p>
+  <main id="top">
+    <section class="hero">
+      <div class="container">
+        <div class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span>SKT 에이닷올 전용 · Python 3.9+ 의존성 0개 · v0.3.0</span>
         </div>
 
-        <div class="cut graphite" aria-label="빠른 실행 터미널 예시">
-          <div class="pane-head">
-            <span class="pane-label">빠른 시작 세션</span>
-            <button type="button" class="key key--compact" data-copy-target="hero-snippet" data-copied="복사됨">복사</button>
+        <div class="logo-dock" style="margin-bottom:26px;">
+          <span class="dock-item adot">
+            <img class="dock-logo-adot" src="assets/adot-logo.svg" alt="SKT 에이닷올 A.ll 로고" />
+            <span class="dock-label">all.adot.ai</span>
+          </span>
+          <span class="dock-arrow" aria-hidden="true">━━▶</span>
+          <span class="dock-core">
+            <span>&gt;_</span>
+            <span>adot</span>
+          </span>
+        </div>
+
+        <h1>
+          SKT <span class="grad-text">에이닷올</span>을<br />
+          터미널 · OpenAI API · MCP로.
+        </h1>
+
+        <p class="hero-lead">
+          <strong>로그인 없이 즉시 대화</strong>하고, <strong>OpenAI 호환 서버(:8787)</strong>로 기존 SDK에 바로 연결하세요.
+          계정 쿠키를 연동하면 <strong>AI 음성 노트 전사</strong>, <strong>AI 대리 통화 내역</strong>,
+          <strong>9종 MCP 도구</strong>까지 터미널에서 제어할 수 있습니다.
+        </p>
+
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#quickstart">10초 설치 시작하기</a>
+          <a class="btn btn-ghost" href="https://github.com/hjun1052/adot-all-cli/releases" target="_blank" rel="noopener">릴리즈 v0.3.0</a>
+          <a class="btn btn-ghost" href="https://hjun1052.github.io/modu-ai-cli/">3사 통합 CLI 보기 →</a>
+        </div>
+
+        <div class="quick-cmd">
+          <span class="prompt">$</span>
+          <code id="hero-install-cmd">git clone https://github.com/hjun1052/adot-all-cli.git &amp;&amp; ln -sf "$PWD/adot-all-cli/bin/adot" ~/.local/bin/adot</code>
+          <button class="copy-mini" type="button" data-copy-target="hero-install-cmd">복사</button>
+        </div>
+
+        <div class="terminal-shell" role="region" aria-label="에이닷올 CLI 실행 예시">
+          <div class="terminal-top">
+            <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="term-tabs" role="tablist">
+              <button class="term-tab active" type="button" role="tab" data-term="chat">adot</button>
+              <button class="term-tab" type="button" role="tab" data-term="note">adot note</button>
+              <button class="term-tab" type="button" role="tab" data-term="call">adot call</button>
+              <button class="term-tab" type="button" role="tab" data-term="serve">adot serve</button>
+            </div>
           </div>
-          <pre id="hero-snippet" class="pane-body"><span class="com"># 1) 로그인 없이 터미널에서 바로 한국어 실시간 검색</span>
-<span class="tok">$</span> adot "오늘 서울 날씨 어때?"
-오늘 서울은 맑고 기온은 6.8도예요.
 
-<span class="com"># 2) 파이프 입력과 내장 프리셋 조합</span>
-<span class="tok">$</span> git diff | adot -p commit
+          <div class="term-body">
+            <div class="term-pane active" data-term-pane="chat">
+              <div><span class="t-p">$</span> <span class="t-cmd">adot "SKT 에이닷올 핵심 기능 3가지만 알려줘"</span></div>
+              <div class="t-dim">▸ 익명 세션 자동 발급 완료 (all.adot.ai)</div>
+              <br />
+              <div>1. 한국어 문맥과 국내 최신 정보에 강한 실시간 웹 검색 대화</div>
+              <div>2. 회의·강의 녹음을 자동 전사·요약해 주는 AI 음성 노트</div>
+              <div>3. 예약·문의를 대신 처리하고 결과를 정리해 주는 AI 대리 통화</div>
+            </div>
 
-<span class="com"># 3) 로컬 OpenAI 호환 서버 + /ui 대시보드</span>
-<span class="tok">$</span> adot serve --port 8787
-Listening on http://127.0.0.1:8787/v1
+            <div class="term-pane" data-term-pane="note">
+              <div><span class="t-p">$</span> <span class="t-cmd">adot note upload ./weekly_meeting.m4a --title "주간 스프린트 회의"</span></div>
+              <div><span class="t-ok">✓ 업로드 및 AI 전사 시작:</span> note_id=nt_8f3a1c</div>
+              <br />
+              <div><span class="t-p">$</span> <span class="t-cmd">adot note get nt_8f3a1c --summary</span></div>
+              <div><span class="t-adot">━━ AI 회의 요약</span></div>
+              <div>• 다음 주 목요일까지 게이트웨이 v0.3 배포 확정</div>
+              <div>• 성능 테스트 및 MCP 연동 검증 완료</div>
+            </div>
 
-<span class="com"># 4) Claude Desktop / Cursor / Codex에 MCP 자동 등록</span>
-<span class="tok">$</span> adot mcp install</pre>
+            <div class="term-pane" data-term-pane="call">
+              <div><span class="t-p">$</span> <span class="t-cmd">adot call list --limit 3</span></div>
+              <div><span class="t-adot">━━ 최근 AI 대리 통화 내역</span></div>
+              <div>  1. [완료] 강남 치과 예약 변경 확인 (2026-12-14 14:20)</div>
+              <div>  2. [완료] 식당 단체석 예약 문의 (2026-12-12 11:05)</div>
+            </div>
+
+            <div class="term-pane" data-term-pane="serve">
+              <div><span class="t-p">$</span> <span class="t-cmd">adot serve --port 8787</span></div>
+              <div><span class="t-ok">● 에이닷올 OpenAI 호환 서버 실행 중:</span> http://127.0.0.1:8787/v1</div>
+              <div class="t-dim">   POST /v1/chat/completions (streaming · tool-calling · auto-continue)</div>
+              <div class="t-dim">   GET  /v1/models · GET /health</div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="workflows" class="section" aria-labelledby="workflows-heading">
+    <section class="section" id="features">
       <div class="container">
         <div class="section-head">
-          <h2 id="workflows-heading">네 가지 실행 모드</h2>
-          <p class="section-desc">단발성 터미널 질문부터 OpenAI SDK 프록시, 표준 MCP 툴 연동, 에이닷올 노트 조회까지 단일 <code class=\"mono\">adot</code> 바이너리로 처리합니다.</p>
+          <span class="section-tag">Core Capabilities</span>
+          <h2>에이닷올의 모든 기능을 터미널과 에이전트에</h2>
+          <p>단순 채팅을 넘어 AI 노트, 통화 내역, 백그라운드 데몬, 9종 MCP 도구까지 완비했습니다.</p>
         </div>
 
-        <div class="switcher-layout">
-          <div class="workflow-copy">
-            <div class="tray" role="tablist" aria-label="실행 모드 선택">
-              <button type="button" class="key key--compact" role="tab" aria-selected="true" data-wf-tab="cli">CLI 및 파이프</button>
-              <button type="button" class="key key--compact" role="tab" aria-selected="false" data-wf-tab="openai">OpenAI 서버</button>
-              <button type="button" class="key key--compact" role="tab" aria-selected="false" data-wf-tab="mcp">MCP 서버</button>
-              <button type="button" class="key key--compact" role="tab" aria-selected="false" data-wf-tab="notes">노트 및 파일</button>
+        <div class="bento">
+          <div class="b-card">
+            <div class="b-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             </div>
+            <h3>무로그인 즉시 스트리밍 대화</h3>
+            <p>별도 API 키나 가입 없이 익명 세션을 자동 발급받아 터미널에서 즉시 실시간 SSE 스트리밍 대화를 시작합니다.</p>
+          </div>
+          <div class="b-card">
+            <div class="b-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+            </div>
+            <h3>AI 음성 노트 전사 · 요약</h3>
+            <p><code>adot note</code> 명령으로 로컬 녹음 파일(m4a/mp3/wav)을 업로드해 자동 음성 인식(STT)과 AI 요약을 받아볼 수 있습니다.</p>
+          </div>
+          <div class="b-card">
+            <div class="b-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            </div>
+            <h3>AI 대리 통화 내역 조회</h3>
+            <p><code>adot call</code>로 에이닷올 AI 대리 통화 이력과 요약본을 터미널 또는 MCP 도구(<code>adot_call_history</code>)로 조회합니다.</p>
+          </div>
+          <div class="b-card">
+            <div class="b-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>
+            </div>
+            <h3>OpenAI 호환 서버 (<code>:8787</code>)</h3>
+            <p><code>adot serve</code>로 로컬 OpenAI 호환 API를 띄워 OpenAI SDK, Open WebUI, Continue, Cursor에 바로 붙일 수 있습니다.</p>
+          </div>
+          <div class="b-card" id="mcp">
+            <div class="b-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>
+            </div>
+            <h3>9종 도구 MCP 서버 원클릭 등록</h3>
+            <p><code>adot mcp install</code> 한 번으로 Claude Desktop·Cursor에 대화·노트·통화·검색 등 9가지 MCP 도구를 등록합니다.</p>
+          </div>
+          <div class="b-card">
+            <div class="b-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+            </div>
+            <h3>의존성 0개 &amp; 상시 데몬</h3>
+            <p>순수 Python 3.9+ 표준 라이브러리만 사용하며 <code>adot service install</code>로 macOS/Linux/Windows 백그라운드 실행을 지원합니다.</p>
+          </div>
+        </div>
+      </div>
+    </section>
 
-            <div data-wf-panel="cli">
-              <h3>터미널 워크플로우</h3>
-              <ul class="workflow-list">
-                <li>대화형 REPL과 단발성 질문을 ANSI 마크다운 스트리밍으로 출력합니다.</li>
-                <li><code class=\"mono\">@파일</code> 글롭 멘션, stdin 파이프, <code class=\"mono\">.adot.md</code> 프로젝트 컨텍스트를 자동 주입합니다.</li>
-                <li><code class=\"mono\">adot cmd</code>로 현재 OS와 셸에 맞는 명령어를 생성하고 확인 후 바로 실행합니다.</li>
-              </ul>
-            </div>
+    <section class="section" id="quickstart">
+      <div class="container">
+        <div class="section-head">
+          <span class="section-tag">Quickstart &amp; Examples</span>
+          <h2>10초 만에 설치하고 바로 실행하세요</h2>
+        </div>
 
-            <div data-wf-panel="openai" hidden>
-              <h3>로컬 OpenAI 호환 게이트웨이</h3>
-              <ul class="workflow-list">
-                <li><code class=\"mono\">/v1/chat/completions</code>와 <code class=\"mono\">/v1/responses</code>를 RFC 9112 청크 SSE로 스트리밍합니다.</li>
-                <li><code class=\"mono\">tools</code> 함수 호출, <code class=\"mono\">response_format</code> JSON 모드, 자동 멀티턴 세션 고정을 지원합니다.</li>
-                <li>Open WebUI, Cursor, Continue, Cline, Python <code class=\"mono\">openai</code> SDK에 Base URL만 바꿔 연결합니다.</li>
-              </ul>
+        <div class="code-box">
+          <div class="code-bar">
+            <div class="code-tabs" role="tablist">
+              <button class="code-tab active" type="button" role="tab" data-code="unix">macOS / Linux</button>
+              <button class="code-tab" type="button" role="tab" data-code="sdk">OpenAI Python SDK</button>
+              <button class="code-tab" type="button" role="tab" data-code="auth">로그인 · 노트 · MCP</button>
             </div>
-
-            <div data-wf-panel="mcp" hidden>
-              <h3>AI 에이전트용 stdio MCP 서버</h3>
-              <ul class="workflow-list">
-                <li>JSON-RPC 2.0 표준 stdio 서버로 외부 라이브러리 없이 동작합니다.</li>
-                <li><code class=\"mono\">adot mcp install</code> 한 줄로 Claude Desktop, Cursor, Claude Code, Codex, Antigravity에 자동 등록합니다.</li>
-                <li>대화 조회, 실시간 한국어 검색, 에이닷올 회의록 검색 툴 6종을 제공합니다.</li>
-              </ul>
-            </div>
-
-            <div data-wf-panel="notes" hidden>
-              <h3>에이닷올 노트, 파일 첨부, 코딩 루프</h3>
-              <ul class="workflow-list">
-                <li>로그인 쿠키 연동(<code class=\"mono\">adot auth import-curl --clipboard</code>) 후 노트 목록, 본문, 녹취록을 검색합니다.</li>
-                <li>PDF, HWP, DOCX, 이미지를 첨부해 요약하거나 생성 이미지를 저장할 수 있습니다.</li>
-                <li>실험적 <code class=\"mono\">adot code</code>로 테스트 명령 기반 자가수정 코딩 루프를 실행할 수 있습니다.</li>
-              </ul>
-            </div>
+            <button class="copy-mini" type="button" id="code-copy-btn">코드 복사</button>
           </div>
 
-          <div>
-            <div class="cut graphite" data-wf-panel="cli">
-              <div class="pane-head">
-                <span class="pane-label">CLI, 파이프, 프리셋</span>
-                <button type="button" class="key key--compact" data-copy-target="wf-code-cli" data-copied="복사됨">복사</button>
-              </div>
-              <pre id="wf-code-cli" class="pane-body"><span class="com"># 대화형 REPL 시작</span>
-<span class="tok">$</span> adot
+          <div class="code-pane active" data-code-pane="unix">
+<pre><code>git clone https://github.com/hjun1052/adot-all-cli.git
+mkdir -p ~/.local/bin
+ln -sf "$PWD/adot-all-cli/bin/adot" ~/.local/bin/adot
 
-<span class="com"># 코드 리뷰 프리셋 + 파일 글롭 첨부</span>
-<span class="tok">$</span> adot -p review @adot_cli/server.py
+# 무로그인 즉시 질문 &amp; OpenAI 호환 서버
+adot "오늘 서울 주요 IT 뉴스 3줄 요약"
+adot serve --port 8787
+adot service install</code></pre>
+          </div>
 
-<span class="com"># OS/셸 맞춤 명령어 생성 후 실행 또는 복사</span>
-<span class="tok">$</span> adot cmd "8787 포트 사용 중인 프로세스 찾아줘"
+          <div class="code-pane" data-code-pane="sdk">
+<pre><code>from openai import OpenAI
 
-<span class="com"># 대화를 HTML 문서로 내보내기</span>
-<span class="tok">$</span> adot export -o chat.html</pre>
-            </div>
-
-            <div class="cut graphite" data-wf-panel="openai" hidden>
-              <div class="pane-head">
-                <span class="pane-label">Python openai SDK 연동</span>
-                <button type="button" class="key key--compact" data-copy-target="wf-code-openai" data-copied="복사됨">복사</button>
-              </div>
-              <pre id="wf-code-openai" class="pane-body"><span class="tok">from</span> openai <span class="tok">import</span> OpenAI
-
-client = OpenAI(
-    base_url=<span class="tok">"http://127.0.0.1:8787/v1"</span>,
-    api_key=<span class="tok">"not-needed"</span>,
-)
-
+client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="adot")
 resp = client.chat.completions.create(
-    model=<span class="tok">"adot-all"</span>,
-    messages=[{<span class="tok">"role"</span>: <span class="tok">"user"</span>, <span class="tok">"content"</span>: <span class="tok">"오늘 주요 IT 뉴스 3줄 요약"</span>}],
+    model="adot-all",
+    messages=[{"role": "user", "content": "파이썬 비동기 패턴 핵심 정리"}],
 )
-print(resp.choices[0].message.content)</pre>
-            </div>
+print(resp.choices[0].message.content)</code></pre>
+          </div>
 
-            <div class="cut graphite" data-wf-panel="mcp" hidden>
-              <div class="pane-head">
-                <span class="pane-label">adot mcp 자동 등록 및 설정 예시</span>
-                <button type="button" class="key key--compact" data-copy-target="wf-code-mcp" data-copied="복사됨">복사</button>
-              </div>
-              <pre id="wf-code-mcp" class="pane-body"><span class="com"># 설치된 MCP 클라이언트 자동 감지 및 등록</span>
-<span class="tok">$</span> adot mcp install
-<span class="tok">$</span> adot mcp status
+          <div class="code-pane" data-code-pane="auth">
+<pre><code># 1. 에이닷올 쿠키 등록 (노트 · 통화 내역 활성화)
+adot auth import-curl --clipboard
 
-<span class="com">// 수동 등록용 mcpServers 스니펫</span>
-{
-  <span class="tok">"mcpServers"</span>: {
-    <span class="tok">"adot-all"</span>: {
-      <span class="tok">"command"</span>: <span class="tok">"adot"</span>,
-      <span class="tok">"args"</span>: [<span class="tok">"mcp"</span>]
-    }
-  }
-}</pre>
-            </div>
+# 2. AI 음성 노트 &amp; 통화 내역
+adot note list
+adot call list
 
-            <div class="cut graphite" data-wf-panel="notes" hidden>
-              <div class="pane-head">
-                <span class="pane-label">에이닷올 노트 및 파일 첨부 (로그인 필요)</span>
-                <button type="button" class="key key--compact" data-copy-target="wf-code-notes" data-copied="복사됨">복사</button>
-              </div>
-              <pre id="wf-code-notes" class="pane-body"><span class="com"># 브라우저 Copy as cURL로 쿠키 연동</span>
-<span class="tok">$</span> adot auth import-curl --clipboard
-
-<span class="com"># 회의록 검색 및 녹취록 조회</span>
-<span class="tok">$</span> adot note search "스프린트"
-<span class="tok">$</span> adot note upload meeting.m4a --title "주간 회의"
-<span class="tok">$</span> adot memory list &amp;&amp; adot task list &amp;&amp; adot call list
-
-<span class="com"># 문서 첨부 요약 (pdf, docx, hwp, png)</span>
-<span class="tok">$</span> adot -f report.pdf "핵심 결론 3줄로 정리해줘"</pre>
-            </div>
+# 3. Claude Desktop / Cursor 9종 MCP 원클릭 등록
+adot mcp install</code></pre>
           </div>
         </div>
       </div>
     </section>
 
-    <section id="endpoints" class="section section--paper-2" aria-labelledby="endpoints-heading">
+    <section class="section" id="faq">
       <div class="container">
         <div class="section-head">
-          <h2 id="endpoints-heading">지원 API 및 기능 명세</h2>
-          <p class="section-desc">로컬 서버 엔드포인트, MCP 툴, 익명 세션과 로그인 세션의 동작 범위입니다.</p>
+          <span class="section-tag">FAQ</span>
+          <h2>자주 묻는 질문</h2>
         </div>
-
-        <div class="table-wrap">
-          <table class="api-table">
-            <thead>
-              <tr>
-                <th scope="col">구분</th>
-                <th scope="col">엔드포인트 / 명령</th>
-                <th scope="col">동작 및 지원 기능</th>
-                <th scope="col">세션 요건</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr class="is-featured" data-searchable>
-                <td>OpenAI Chat</td>
-                <td class="mono">POST /v1/chat/completions</td>
-                <td>일반/청크 SSE 스트리밍, stream_options.include_usage, tools 함수 호출, JSON Mode, 자동 멀티턴 유지</td>
-                <td>익명 가능</td>
-              </tr>
-              <tr data-searchable>
-                <td>OpenAI Responses</td>
-                <td class="mono">POST /v1/responses</td>
-                <td>Responses API 호환, 스트리밍, previous_response_id 기반 대화 이어가기</td>
-                <td>익명 가능</td>
-              </tr>
-              <tr data-searchable>
-                <td>모델 및 상태</td>
-                <td class="mono">GET /v1/models, /health, /ui</td>
-                <td>모델 목록(adot-all, b2c_core_agent, b2c_call_agent), 헬스체크, 내장 로컬 웹 대시보드</td>
-                <td>익명 가능</td>
-              </tr>
-              <tr data-searchable>
-                <td>MCP 채팅 툴</td>
-                <td class="mono">adot_chat, adot_list_conversations, adot_get_history</td>
-                <td>Claude Desktop, Cursor, Codex에서 한국어 실시간 웹 검색과 대화 기록 조회 호출</td>
-                <td>익명 가능</td>
-              </tr>
-              <tr data-searchable>
-                <td>MCP 노트 툴</td>
-                <td class="mono">adot_note_*, adot_memory_list, adot_task_board, adot_call_history</td>
-                <td>에이닷올 회의록 목록, 키워드 검색, 본문 조회를 에이전트 컨텍스트로 연결</td>
-                <td>로그인 필요</td>
-              </tr>
-              <tr data-searchable>
-                <td>파일 및 노트 CLI</td>
-                <td class="mono">adot -f, adot note upload, adot memory, adot task, adot call, adot profile</td>
-                <td>PDF, HWP, DOCX, 이미지 업로드 및 생성 이미지/드라이브 파일 다운로드</td>
-                <td>로그인 필요</td>
-              </tr>
-              <tr data-searchable>
-                <td>백그라운드 서비스</td>
-                <td class="mono">adot service install</td>
-                <td>macOS launchd, Linux systemd --user, Windows schtasks 자동 등록</td>
-                <td>공통</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="search-empty" data-search-empty hidden>검색어와 일치하는 항목이 없습니다.</p>
-      </div>
-    </section>
-
-    <section id="platforms" class="section" aria-labelledby="platforms-heading">
-      <div class="container">
-        <div class="section-head">
-          <h2 id="platforms-heading">플랫폼과 아키텍처</h2>
-          <p class="section-desc">외부 의존성 없이 Python 3.9+ 표준 라이브러리만으로 네트워크 재연결, 크로스플랫폼 경로, 원자적 상태 저장을 구현했습니다.</p>
-        </div>
-
-        <div class="grid-3">
-          <article class="cut spec-item">
-            <h3>Zero Dependencies</h3>
-            <p>pip 외부 패키지 없이 Python 3.9 이상 표준 라이브러리만으로 실행됩니다. 가상환경 충돌이나 설치 지연을 줄였습니다.</p>
-            <div class="code-inline">python3 -m adot_cli --version</div>
-          </article>
-
-          <article class="cut spec-item">
-            <h3>실전 스트리밍 복원력</h3>
-            <p>SSE <code class=\"mono\">Last-Event-ID</code> 자동 재연결, 지수 백오프 재시도, 클라이언트 연결 끊김 시 상위 스트림 <code class=\"mono\">/cancel</code> 자동 취소를 처리합니다.</p>
-            <div class="code-inline">Transfer-Encoding: chunked</div>
-          </article>
-
-          <article class="cut spec-item">
-            <h3>3대 OS CI 검증</h3>
-            <p>macOS, Linux, Windows에서 43개 단위 테스트가 GitHub Actions CI로 검증됩니다. OS별 클립보드와 백그라운드 서비스를 기본 지원합니다.</p>
-            <div class="code-inline">macOS / Linux / Windows</div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <section id="faq" class="section section--paper-2" aria-labelledby="faq-heading">
-      <div class="container">
-        <div class="section-head">
-          <h2 id="faq-heading">자주 묻는 질문</h2>
-          <p class="section-desc">설치 전 가장 많이 확인하는 동작 범위, 연동 방식, 비공식 프로젝트 주의사항을 정리했습니다.</p>
-        </div>
-
         <div class="faq-list">
-          <details class="faq-item" open data-searchable>
-            <summary>로그인이나 API 키 없이 바로 사용할 수 있나요?</summary>
-            <div class="faq-answer">
-              <p>네. 기본 실행 시 에이닷올의 익명 게스트 세션을 자동으로 발급하고 유지하므로 텍스트 채팅, 스트리밍, 실시간 한국어 웹 검색, 로컬 OpenAI 서버, MCP 툴을 별도 로그인 없이 바로 테스트할 수 있습니다.</p>
-              <p>파일 첨부(<code class=\"mono\">adot -f</code>)와 에이닷올 노트(<code class=\"mono\">adot note</code>) 조회에만 개인 계정 쿠키 연동(<code class=\"mono\">adot auth import-curl --clipboard</code>)이 필요합니다.</p>
-            </div>
+          <details class="faq" open>
+            <summary>로그인 없이 바로 쓸 수 있나요?</summary>
+            <p>네. 설치 직후 익명 세션을 자동 발급받아 대화, 웹 검색, OpenAI 호환 로컬 서버(:8787)를 무료로 사용할 수 있습니다.</p>
           </details>
-
-          <details class="faq-item" data-searchable>
-            <summary>Python OpenAI SDK, Open WebUI, Cursor와 어떻게 연동하나요?</summary>
-            <div class="faq-answer">
-              <p><code class=\"mono\">adot serve --port 8787</code>을 실행한 뒤 클라이언트의 OpenAI Compatible 설정에서 Base URL을 <code class=\"mono\">http://127.0.0.1:8787/v1</code>, 모델 이름을 <code class=\"mono\">adot-all</code>로 지정하면 됩니다. API 키는 임의 문자열을 넣으면 됩니다.</p>
-              <p>로컬 웹 대시보드(<code class=\"mono\">http://127.0.0.1:8787/ui</code>)에서 실시간 요청 로그와 세션 상태를 바로 확인할 수 있습니다.</p>
-            </div>
+          <details class="faq">
+            <summary>로그인하면 어떤 기능이 추가되나요?</summary>
+            <p>개인 대화 목록 관리, AI 음성 노트 업로드·전사·요약(<code>adot note</code>), AI 대리 통화 내역 조회(<code>adot call</code>), 9종 MCP 도구 전체가 열립니다.</p>
           </details>
-
-          <details class="faq-item" data-searchable>
-            <summary>Claude Desktop이나 Codex CLI에 MCP 서버를 어떻게 추가하나요?</summary>
-            <div class="faq-answer">
-              <p>터미널에서 <code class=\"mono\">adot mcp install</code>을 실행하면 Claude Desktop, Cursor, Claude Code, Codex CLI, Antigravity 설정 파일을 감지해 기존 설정을 보존한 채 <code class=\"mono\">adot-all</code> MCP 서버를 자동 등록합니다. 특정 앱만 선택하려면 <code class=\"mono\">adot mcp install cursor codex</code>처럼 지정합니다.</p>
-            </div>
+          <details class="faq">
+            <summary>3사 통합 CLI(modu-ai-cli)와 함께 써도 되나요?</summary>
+            <p>네! <code>modu auth sync</code> 명령 한 번으로 <code>adot-all-cli</code>에 저장된 로그인 쿠키를 <code>modu-ai-cli</code>로 자동 공유할 수 있습니다.</p>
           </details>
-
-          <details class="faq-item" data-searchable>
-            <summary>외부 파이썬 라이브러리를 설치해야 하나요?</summary>
-            <div class="faq-answer">
-              <p>아니요. 외부 의존성이 0개이며 Python 3.9 이상 표준 라이브러리만으로 동작합니다. 업데이트도 <code class=\"mono\">adot update</code> 명령 한 줄로 최신 커밋을 반영합니다.</p>
-            </div>
-          </details>
-
-          <details class="faq-item" data-searchable>
-            <summary>SK텔레콤 공식 프로젝트인가요? 사용 시 주의할 점이 있나요?</summary>
-            <div class="faq-answer">
-              <p>아니요. SK텔레콤 및 에이닷올과 무관한 개인 비공식·학습 목적 프로젝트입니다. 웹 클라이언트 통신 프로토콜과 SSE/OpenAI 프록시 구조를 학습하기 위해 작성되었습니다.</p>
-              <p>상업적 운영, 대량 자동화 호출, 타인의 계정 사용에는 적합하지 않으며, 서비스 측 API 정책 변경 시 언제든 동작이 중단될 수 있습니다.</p>
-            </div>
-          </details>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" aria-labelledby="closing-heading">
-      <div class="container closing-grid">
-        <div class="hero-copy">
-          <h2 id="closing-heading">터미널에서 바로 실행해 보기</h2>
-          <p class="section-desc">설치 후 <code class=\"mono\">adot</code>으로 대화를 시작하거나 <code class=\"mono\">adot serve</code>로 로컬 OpenAI 호환 서버를 띄워 볼 수 있습니다.</p>
-          <div class="hero-actions">
-            <button type="button" class="key key--primary" data-copy-target="closing-cmd" data-copied="복사됨">설치 스크립트 복사</button>
-            <a class="key" href="https://github.com/hjun1052/adot-all-cli/releases/tag/v0.3.0" rel="noopener noreferrer">v0.3.0 릴리스 노트</a>
-          </div>
-        </div>
-
-        <div class="cut graphite">
-          <div class="pane-head">
-            <span class="pane-label">설치 및 업데이트</span>
-          </div>
-          <pre id="closing-cmd" class="pane-body">curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash</pre>
         </div>
       </div>
     </section>
   </main>
 
-  <footer class="site-footer">
-    <div class="container colophon">
-      <div class="footer-meta">
-        <strong class="brand">adot-all-cli</strong>
-        <p>MIT License. 비공식·개인 학습 목적 오픈소스 프로젝트로, SK텔레콤(SKT) 및 에이닷올(A.ll)과 제휴·후원·승인 관계가 없습니다.</p>
-        <p>권리자의 삭제 또는 중단 요청 시 즉시 비공개 전환 또는 제거합니다.</p>
+  <footer class="footer">
+    <div class="container">
+      <div class="eco-grid">
+        <a class="eco-card" href="https://hjun1052.github.io/modu-ai-cli/">
+          <span class="suite-ico modu">&gt;_</span>
+          <div>
+            <strong>모두의 AI CLI (modu)</strong>
+            <span>3사 통합 OpenRouter 게이트웨이 · 병렬 비교</span>
+          </div>
+        </a>
+        <a class="eco-card" href="https://hjun1052.github.io/eeumcube-cli/">
+          <img src="assets/eeum-icon.png" alt="eeumcube-cli" />
+          <div>
+            <strong>이음큐브 CLI (eeum)</strong>
+            <span>다음 이음큐브 전용 · 4단계 조사 · 무료 TTS</span>
+          </div>
+        </a>
+        <a class="eco-card" href="https://github.com/hjun1052/adot-all-cli" target="_blank" rel="noopener">
+          <img src="assets/adot-logo.svg" alt="adot-all-cli" />
+          <div>
+            <strong>adot-all-cli (GitHub)</strong>
+            <span>소스코드 · 이슈 · 릴리즈 v0.3.0</span>
+          </div>
+        </a>
       </div>
 
-      <div class="footer-links">
-        <a class="nav-link" href="https://github.com/hjun1052/adot-all-cli" rel="noopener noreferrer">GitHub</a>
-        <a class="nav-link" href="https://github.com/hjun1052/adot-all-cli/releases" rel="noopener noreferrer">Releases</a>
-        <a class="nav-link" href="https://github.com/hjun1052/adot-all-cli/blob/main/SECURITY.md" rel="noopener noreferrer">Security</a>
-        <a class="nav-link" href="./llms.txt">llms.txt</a>
-        <a class="nav-link" href="./en/" hreflang="en">English</a>
+      <div class="footer-meta">
+        <span>© 2026 adot-all-cli · MIT License · 비공식 오픈소스 프로젝트 (SKT 공식 제휴 아님)</span>
+        <div class="footer-links">
+          <a href="en/" hreflang="en">English Docs</a>
+          <a href="sitemap.xml">Sitemap</a>
+          <a href="https://github.com/hjun1052/adot-all-cli" target="_blank" rel="noopener">GitHub</a>
+        </div>
       </div>
     </div>
   </footer>
 
-  <script src="./assets/js/site.js" defer></script>
+  <script>
+    document.addEventListener('click', (e) => {
+      document.querySelectorAll('.suite-switcher[open]').forEach(el => {
+        if (!el.contains(e.target)) el.removeAttribute('open');
+      });
+    });
+    document.querySelectorAll('.term-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.term;
+        document.querySelectorAll('.term-tab').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.term-pane').forEach(p => p.classList.toggle('active', p.dataset.termPane === key));
+      });
+    });
+    document.querySelectorAll('.code-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.code;
+        document.querySelectorAll('.code-tab').forEach(b => b.classList.toggle('active', b === btn));
+        document.querySelectorAll('.code-pane').forEach(p => p.classList.toggle('active', p.dataset.codePane === key));
+      });
+    });
+    function flashCopy(btn, label) {
+      const orig = btn.textContent;
+      btn.textContent = label;
+      setTimeout(() => { btn.textContent = orig; }, 1600);
+    }
+    document.querySelectorAll('[data-copy-target]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const el = document.getElementById(btn.dataset.copyTarget);
+        if (el) navigator.clipboard.writeText(el.textContent.trim()).then(() => flashCopy(btn, '복사됨 ✓'));
+      });
+    });
+    const codeCopyBtn = document.getElementById('code-copy-btn');
+    if (codeCopyBtn) {
+      codeCopyBtn.addEventListener('click', () => {
+        const active = document.querySelector('.code-pane.active code');
+        if (active) navigator.clipboard.writeText(active.textContent.trim()).then(() => flashCopy(codeCopyBtn, '복사됨 ✓'));
+      });
+    }
+  </script>
 </body>
 </html>

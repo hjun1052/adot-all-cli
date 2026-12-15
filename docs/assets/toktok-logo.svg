@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" role="img" aria-label="카카오 톡톡박사">
+  <defs>
+    <linearGradient id="kakaoBg" x1="0" y1="0" x2="80" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFE812"/>
+      <stop offset="100%" stop-color="#FACC15"/>
+    </linearGradient>
+  </defs>
+  <rect width="80" height="80" rx="22" fill="url(#kakaoBg)"/>
+  <path d="M40 18C26.2 18 15 26.6 15 37.3c0 6.8 4.5 12.8 11.4 16.2l-2.9 10.6c-.2.8.7 1.4 1.4 1l12.3-8.1c.9.1 1.9.2 2.8.2 13.8 0 25-8.6 25-19.3S53.8 18 40 18z" fill="#191919"/>
+  <path d="M40 27.5l2.3 6.2 6.2 2.3-6.2 2.3L40 44.5l-2.3-6.2-6.2-2.3 6.2-2.3L40 27.5z" fill="#FFE812"/>
+</svg>
