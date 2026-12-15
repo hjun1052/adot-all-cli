@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="ModooRouter Logo">
+  <defs>
+    <linearGradient id="mrBg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#131829"/>
+      <stop offset="100%" stop-color="#090B12"/>
+    </linearGradient>
+    <linearGradient id="mrRing" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#A855F7" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#FB7185" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="mrLeft" x1="26" y1="96" x2="64" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+    <linearGradient id="mrMid" x1="64" y1="24" x2="64" y2="98" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C084FC"/>
+      <stop offset="100%" stop-color="#FB7185"/>
+    </linearGradient>
+    <linearGradient id="mrRight" x1="102" y1="96" x2="64" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FACC15"/>
+      <stop offset="100%" stop-color="#FB7185"/>
+    </linearGradient>
+    <radialGradient id="mrGlow" cx="50%" cy="46%" r="44%">
+      <stop offset="0%" stop-color="#818CF8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#818CF8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Obsidian Squircle Base -->
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#mrBg)" stroke="url(#mrRing)" stroke-width="2.5"/>
+  <rect x="4" y="4" width="120" height="120" rx="30" fill="url(#mrGlow)"/>
+
+  <!-- 3 Converging Router Ribbons forming a sleek geometric M / Prism -->
+  <!-- Left stream (SKT Blue -> Indigo) -->
+  <path d="M 30 92 L 30 46 C 30 37, 40 33, 47 39 L 64 55"
+        fill="none" stroke="url(#mrLeft)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Right stream (Kakao Gold -> Coral) -->
+  <path d="M 98 92 L 98 46 C 98 37, 88 33, 81 39 L 64 55"
+        fill="none" stroke="url(#mrRight)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Center routed output beam (Violet -> Coral) -->
+  <path d="M 64 55 L 64 94"
+        fill="none" stroke="url(#mrMid)" stroke-width="11" stroke-linecap="round"/>
+  <!-- 3 Micro Input/Output Terminal Dots -->
+  <circle cx="30" cy="92" r="5.5" fill="#38BDF8"/>
+  <circle cx="98" cy="92" r="5.5" fill="#FACC15"/>
+  <circle cx="64" cy="94" r="5.5" fill="#FB7185"/>
+</svg>
