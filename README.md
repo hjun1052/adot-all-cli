@@ -15,9 +15,9 @@
 
 > ⚠️ **비공식·개인 학습 목적 프로젝트**: SK텔레콤(SKT) 및 에이닷올(A.ll)과 무관합니다. 사용 전 [면책 조항 (Disclaimer)](#면책-조항-disclaimer)을 확인해 주세요.
 
-> **3사 통합 버전이 필요하신가요?** SKT 에이닷올 · 다음 이음큐브 · 카카오 톡톡박사를 하나의 OpenRouter급 API + 웹 대시보드로 묶은 **[ModooRouter (모두라우터)](https://github.com/hjun1052/modu-ai-cli)**도 함께 사용해 보세요!
+> **3사 통합 버전이 필요하신가요?** SKT 에이닷올 · 다음 이음큐브 · 카카오 톡톡박사를 하나의 OpenRouter급 API + 웹 대시보드로 묶은 **[ModooRouter (모두라우터)](https://github.com/hjun1052/modoorouter)**도 함께 사용해 보세요!
 >
-> <a href="https://github.com/hjun1052/modu-ai-cli"><img src="https://raw.githubusercontent.com/hjun1052/modu-ai-cli/main/assets/banner.svg" alt="ModooRouter (모두라우터) — 한국 무료 AI 통합 API & CLI" width="680" /></a>
+> <a href="https://github.com/hjun1052/modoorouter"><img src="https://raw.githubusercontent.com/hjun1052/modoorouter/main/assets/banner.svg" alt="ModooRouter (모두라우터) — 한국 무료 AI 통합 API & CLI" width="680" /></a>
 
 ### 어디에 쓰나요?
 
