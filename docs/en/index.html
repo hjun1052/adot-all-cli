@@ -3,269 +3,247 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <meta name="google-site-verification" content="XGrhtRwms4tTW7HyaE7XHIc2gG5BI-7yCKSFDv74REA" />
-  <title>adot-all-cli — SKT Adot All Terminal CLI, OpenAI API (:8787), AI Notes, Call History &amp; 9-Tool MCP Server</title>
-  <meta name="description" content="Zero-dependency Python 3.9+ CLI, OpenAI-compatible local server (:8787), AI voice note transcription, AI call history, and 9-tool MCP server for SKT Adot All (all.adot.ai)." />
+  <title>adot-all-cli — SKT Adot All Terminal CLI, OpenAI API (:8787), AI Notes, Call History &amp; MCP</title>
+  <meta name="description" content="Zero-dependency Python CLI, local OpenAI-compatible server (:8787), AI voice note transcription, call history, long-term memory, and 9-tool MCP server for SKT Adot All (all.adot.ai)." />
+  <meta name="keywords" content="adot-all-cli, SKT Adot All CLI, all.adot.ai, Korean AI CLI, OpenAI compatible server, AI note transcription, MCP server, Claude Desktop, Cursor" />
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1" />
   <link rel="canonical" href="https://hjun1052.github.io/adot-all-cli/en/" />
   <link rel="alternate" hreflang="ko" href="https://hjun1052.github.io/adot-all-cli/" />
   <link rel="alternate" hreflang="en" href="https://hjun1052.github.io/adot-all-cli/en/" />
   <link rel="alternate" hreflang="x-default" href="https://hjun1052.github.io/adot-all-cli/" />
   <link rel="icon" type="image/svg+xml" href="../assets/favicon.svg" />
-  <link rel="stylesheet" href="../assets/style.css" />
+  <link rel="stylesheet" href="../assets/style.css?v=4" />
 
   <meta property="og:type" content="website" />
   <meta property="og:locale" content="en_US" />
-  <meta property="og:title" content="adot-all-cli — SKT Adot All CLI, OpenAI API &amp; 9-Tool MCP" />
-  <meta property="og:description" content="No-login chat, OpenAI-compatible server (:8787), AI voice notes, call history, and 9-tool MCP server." />
+  <meta property="og:locale:alternate" content="ko_KR" />
+  <meta property="og:site_name" content="adot-all-cli" />
+  <meta property="og:title" content="adot-all-cli — SKT Adot All CLI, OpenAI API (:8787), Notes &amp; 9-Tool MCP" />
+  <meta property="og:description" content="Zero-dependency Python CLI, OpenAI-compatible gateway, AI audio notes, call history, and 9-tool MCP server for SKT Adot All." />
   <meta property="og:url" content="https://hjun1052.github.io/adot-all-cli/en/" />
   <meta property="og:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="adot-all-cli — SKT Adot All CLI, OpenAI API &amp; MCP" />
+  <meta name="twitter:description" content="No-login chat, OpenAI server (:8787), AI voice notes, call history, and 9 MCP tools." />
+  <meta name="twitter:image" content="https://hjun1052.github.io/adot-all-cli/assets/og-image.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "name": "adot-all-cli",
+        "url": "https://hjun1052.github.io/adot-all-cli/en/",
+        "inLanguage": "en-US"
+      },
+      {
+        "@type": "SoftwareApplication",
+        "name": "adot-all-cli",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Linux, Windows",
+        "programmingLanguage": "Python",
+        "softwareVersion": "0.3.0",
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://hjun1052.github.io/adot-all-cli/en/",
+        "downloadUrl": "https://github.com/hjun1052/adot-all-cli/releases",
+        "codeRepository": "https://github.com/hjun1052/adot-all-cli",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "description": "Zero-dependency CLI, OpenAI-compatible local server (:8787), AI note transcription, call history, and 9-tool MCP server for SKT Adot All."
+      }
+    ]
+  }
+  </script>
 </head>
-<body class="theme-adot">
-  <div class="bg-mesh" aria-hidden="true"></div>
-  <div class="bg-grid" aria-hidden="true"></div>
-
-  <header class="nav-wrap">
-    <div class="container nav">
-      <details class="suite-switcher">
-        <summary aria-label="Switch CLI Product">
-          <span class="suite-ico"><img class="adot-mini" src="../assets/adot-logo.svg" alt="Adot All" /></span>
-          <span>adot-all-cli</span>
-          <span class="brand-sub">v0.3.0</span>
-          <svg class="suite-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-        </summary>
-        <div class="suite-menu" role="menu">
-          <div class="suite-menu-head">Korean AI-for-All CLI Suite</div>
-          <a class="suite-item" href="https://hjun1052.github.io/modoorouter/en/" role="menuitem">
-            <span class="suite-ico" style="padding:0;overflow:hidden;border:none;"><img src="../assets/modoo-logo.svg" alt="ModooRouter" style="width:34px;height:34px;" /></span>
-            <span class="suite-info">
-              <strong>modu-ai-cli</strong>
-              <span>Unified 3-Provider OpenRouter Gateway &amp; MCP</span>
-            </span>
-          </a>
-          <a class="suite-item active" href="https://hjun1052.github.io/adot-all-cli/en/" role="menuitem">
-            <span class="suite-ico"><img class="adot-mini" src="../assets/adot-logo.svg" alt="Adot All" /></span>
-            <span class="suite-info">
-              <strong>adot-all-cli <span class="suite-cur">Current</span></strong>
-              <span>SKT Adot All · Notes · Call History · 9 MCP Tools</span>
-            </span>
-          </a>
-          <a class="suite-item" href="https://hjun1052.github.io/eeumcube-cli/en/" role="menuitem">
-            <span class="suite-ico"><img src="../assets/eeum-icon.png" alt="EumCube" /></span>
-            <span class="suite-info">
-              <strong>eeumcube-cli</strong>
-              <span>Daum EumCube · 4-Tier Research · Free Korean TTS</span>
-            </span>
-          </a>
-        </div>
-      </details>
-
-      <nav class="nav-links" aria-label="Sections">
-        <a href="#features">Features</a>
-        <a href="#quickstart">Quickstart</a>
-        <a href="#faq">FAQ</a>
-      </nav>
-
-      <div class="nav-actions">
-        <a class="pill-btn" href="../" hreflang="ko">한국어</a>
-        <a class="pill-btn primary" href="https://github.com/hjun1052/adot-all-cli" target="_blank" rel="noopener">GitHub</a>
-      </div>
-    </div>
+<body>
+  <header class="wrap top">
+    <a class="brand" href="#top">
+      <img class="logo adot" src="../assets/adot-logo.svg" width="54" height="26" alt="" style="margin:0" />
+      adot-all-cli
+    </a>
+    <nav aria-label="Main menu">
+      <a class="sec" href="#features">Features</a>
+      <a class="sec" href="#use">Usage</a>
+      <a class="sec" href="#faq">FAQ</a>
+      <a href="../" hreflang="ko" lang="ko">한국어</a>
+      <a href="https://github.com/hjun1052/adot-all-cli">GitHub</a>
+    </nav>
   </header>
 
   <main id="top">
-    <section class="hero">
-      <div class="container">
-        <div class="eyebrow">
-          <span class="eyebrow-dot" aria-hidden="true"></span>
-          <span>SKT Adot All · Python 3.9+ Zero Dependencies · v0.3.0</span>
+    <div class="wrap hero">
+      <div>
+        <h1>SKT Adot All from<br />your terminal &amp; API</h1>
+        <p class="lead">Chat and run a local OpenAI-compatible server (:8787) without logging in. Connect your account to unlock AI voice notes, call history, long-term memory, and 9 MCP tools.</p>
+        <div class="install" role="group" aria-label="Install commands" data-tabs>
+          <div class="tabs"><button type="button" aria-pressed="true">macOS, Linux</button><button type="button" aria-pressed="false">Windows</button></div>
+          <div data-pane><div class="code"><button class="copy" type="button">Copy</button><pre tabindex="0"><code>curl -fsSL https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.sh | bash</code></pre></div></div>
+          <div data-pane><div class="code"><button class="copy" type="button">Copy</button><pre tabindex="0"><code>irm https://raw.githubusercontent.com/hjun1052/adot-all-cli/main/scripts/install.ps1 | iex</code></pre></div></div>
         </div>
-
-        <div class="logo-dock" style="margin-bottom:26px;">
-          <span class="dock-item adot">
-            <img class="dock-logo-adot" src="../assets/adot-logo.svg" alt="SKT Adot All A.ll" />
-            <span class="dock-label">all.adot.ai</span>
-          </span>
-          <span class="dock-arrow" aria-hidden="true">━━▶</span>
-          <span class="dock-core"><span>&gt;_</span><span>adot</span></span>
-        </div>
-
-        <h1>SKT <span class="grad-text">Adot All</span> in Your Terminal, OpenAI SDK &amp; MCP.</h1>
-        <p class="hero-lead">
-          Chat immediately with zero login, run a local <strong>OpenAI-compatible server (:8787)</strong>,
-          transcribe voice recordings with <strong>AI Notes</strong>, inspect <strong>AI call history</strong>,
-          and register <strong>9 MCP tools</strong> in one command.
-        </p>
-
-        <div class="cta-row">
-          <a class="btn btn-primary" href="#quickstart">10-Second Quickstart</a>
-          <a class="btn btn-ghost" href="https://github.com/hjun1052/adot-all-cli/releases" target="_blank" rel="noopener">Release v0.3.0</a>
-          <a class="btn btn-ghost" href="https://hjun1052.github.io/modoorouter/en/">Unified 3-Provider CLI →</a>
-        </div>
-
-        <div class="quick-cmd">
-          <span class="prompt">$</span>
-          <code id="hero-install-cmd">git clone https://github.com/hjun1052/adot-all-cli.git &amp;&amp; ln -sf "$PWD/adot-all-cli/bin/adot" ~/.local/bin/adot</code>
-          <button class="copy-mini" type="button" data-copy-target="hero-install-cmd">Copy</button>
-        </div>
+        <p class="note">Free, MIT-licensed, zero external packages. Requires Python 3.9+.</p>
       </div>
-    </section>
 
-    <section class="section" id="features">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-tag">Core Capabilities</span>
-          <h2>Full SKT Adot All Power in One Zero-Dep CLI</h2>
+      <div class="preview" aria-label="adot-all-cli capabilities">
+        <div class="preview-head">
+          <strong>adot-all-cli v0.3.0</strong>
+          <span class="preview-badge">localhost:8787/v1</span>
         </div>
-        <div class="bento">
-          <div class="b-card">
-            <div class="b-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-            <h3>No-Login Streaming Chat</h3>
-            <p>Auto-provisions anonymous sessions for instant Korean chat and live web search right in your shell.</p>
+        <div class="preview-list">
+          <div class="preview-item">
+            <strong>No-Login Chat &amp; OpenAI Gateway</strong>
+            <code>adot "Summarize today's top tech news"</code>
+            <span>Automatic guest sessions, SSE streaming, and <code>adot serve</code></span>
           </div>
-          <div class="b-card">
-            <div class="b-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg></div>
-            <h3>AI Voice Note Transcription</h3>
-            <p>Upload local audio files with <code>adot note</code> to get automated STT transcripts and structured summaries.</p>
+          <div class="preview-item">
+            <strong>AI Audio Notes Upload &amp; Transcription</strong>
+            <code>adot note upload meeting.m4a --title "Weekly Sync"</code>
+            <span>Signed URL multipart upload, status polling, and audio download</span>
           </div>
-          <div class="b-card">
-            <div class="b-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg></div>
-            <h3>AI Call History</h3>
-            <p>Query SKT Adot AI proxy call logs and summaries via <code>adot call</code> or MCP <code>adot_call_history</code>.</p>
-          </div>
-          <div class="b-card">
-            <div class="b-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg></div>
-            <h3>OpenAI-Compatible Server (<code>:8787</code>)</h3>
-            <p>Drop into OpenAI Python/JS SDKs, Open WebUI, Continue, and Cursor with streaming support.</p>
-          </div>
-          <div class="b-card">
-            <div class="b-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg></div>
-            <h3>9-Tool MCP Server</h3>
-            <p>Run <code>adot mcp install</code> to expose chat, notes, call history, and conversation tools to Claude Desktop and Cursor.</p>
-          </div>
-          <div class="b-card">
-            <div class="b-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></div>
-            <h3>Zero Dependencies &amp; Daemon</h3>
-            <p>Pure Python 3.9+ stdlib with <code>adot service install</code> for macOS, Linux, and Windows.</p>
+          <div class="preview-item">
+            <strong>Call History, Memory &amp; Task Board</strong>
+            <code>adot call list &amp;&amp; adot memory list &amp;&amp; adot task list</code>
+            <span>Full personal workspace plus 9 built-in stdio MCP tools</span>
           </div>
         </div>
       </div>
+    </div>
+
+    <div class="wrap">
+      <div class="callout">
+        <div class="callout-l">
+          <img src="../assets/modoo-logo.svg" width="32" height="32" alt="ModooRouter" />
+          <div>
+            <strong>Want Adot All, EumCube &amp; Dr.TalkTalk in one router?</strong>
+            <p>Try ModooRouter for automatic 3-provider fallback, a local web dashboard, and free Korean TTS.</p>
+          </div>
+        </div>
+        <a class="callout-btn" href="https://hjun1052.github.io/modoorouter/en/">Open ModooRouter</a>
+      </div>
+    </div>
+
+    <section class="wrap" id="features">
+      <h2>What it does</h2>
+      <p class="lead">Use anonymous chat and the OpenAI server right away, or connect your session for Adot All's personal features.</p>
+      <div class="table" tabindex="0" role="region" aria-label="adot-all-cli features">
+        <table>
+          <thead><tr><th scope="col">Feature</th><th scope="col">Login</th><th scope="col">Details</th><th scope="col">Command / Endpoint</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Chat &amp; Web Search</th><td>Not needed</td><td>Real-time SSE streaming, multi-turn continuation, file attachments, REPL</td><td><code>adot "prompt"</code><code>adot -c &lt;id&gt; "follow-up"</code></td></tr>
+            <tr><th scope="row">OpenAI Server</th><td>Not needed</td><td>Chat Completions, Responses API, streaming, auto-continue stitching</td><td><code>adot serve --port 8787</code><code>POST /v1/chat/completions</code></td></tr>
+            <tr><th scope="row">AI Voice Notes</th><td>Required</td><td>Upload recordings, check transcription/summary status, download audio</td><td><code>adot note upload file.m4a</code><code>adot note status &lt;id&gt;</code></td></tr>
+            <tr><th scope="row">Calls, Memory &amp; Tasks</th><td>Required</td><td>Inspect AI proxy call transcripts, episodic memory, and delegated tasks</td><td><code>adot call list</code><code>adot memory list</code></td></tr>
+            <tr><th scope="row">9-Tool MCP Server</th><td>Optional</td><td>One-command registration for Claude Desktop, Cursor, and Claude Code</td><td><code>adot mcp install</code><code>adot mcp</code></td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
 
-    <section class="section" id="quickstart">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-tag">Quickstart</span>
-          <h2>Install &amp; Run in 10 Seconds</h2>
-        </div>
-        <div class="code-box">
-          <div class="code-bar">
-            <div class="code-tabs" role="tablist">
-              <button class="code-tab active" type="button" role="tab" data-code="unix">CLI</button>
-              <button class="code-tab" type="button" role="tab" data-code="sdk">OpenAI SDK</button>
-            </div>
-            <button class="copy-mini" type="button" id="code-copy-btn">Copy</button>
-          </div>
-          <div class="code-pane active" data-code-pane="unix">
-<pre><code>git clone https://github.com/hjun1052/adot-all-cli.git
-ln -sf "$PWD/adot-all-cli/bin/adot" ~/.local/bin/adot
+    <section class="wrap use" id="use" data-tabs>
+      <h2>How to use it</h2>
+      <div class="tabs">
+        <button type="button" aria-pressed="true">Terminal</button>
+        <button type="button" aria-pressed="false">OpenAI SDK</button>
+        <button type="button" aria-pressed="false">Notes &amp; Calls</button>
+        <button type="button" aria-pressed="false">Claude, Cursor (MCP)</button>
+      </div>
+      <div class="pane">
+        <div><h3>Ask directly from your shell</h3><p>Starts an anonymous session automatically. Run <code>adot</code> with no arguments for an interactive REPL.</p></div>
+        <div class="code"><button class="copy" type="button">Copy</button><pre tabindex="0"><code># Single prompt
+adot "Explain Python asyncio in 3 bullet points"
 
-adot "Summarize Korean AI trends"
-adot serve --port 8787
-adot mcp install</code></pre>
-          </div>
-          <div class="code-pane" data-code-pane="sdk">
-<pre><code>from openai import OpenAI
+# Attach a local file
+adot -f error.log "Find the root cause and fix"
 
-client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="adot")
+# Register background API server at login
+adot service install</code></pre></div>
+      </div>
+      <div class="pane">
+        <div><h3>Drop-in OpenAI base URL</h3><p>Start <code>adot serve</code> and point any OpenAI SDK, Cursor, or Open WebUI client at port <code>8787</code>.</p></div>
+        <div class="code"><button class="copy" type="button">Copy</button><pre tabindex="0"><code>from openai import OpenAI
+
+client = OpenAI(
+    base_url="http://127.0.0.1:8787/v1",
+    api_key="adot",
+)
+
 resp = client.chat.completions.create(
     model="adot-all",
-    messages=[{"role": "user", "content": "Hello from OpenAI SDK!"}],
+    messages=[{"role": "user", "content": "Weekend itinerary in Seoul"}],
 )
-print(resp.choices[0].message.content)</code></pre>
-          </div>
-        </div>
+print(resp.choices[0].message.content)</code></pre></div>
+      </div>
+      <div class="pane">
+        <div><h3>Notes, calls, and memory</h3><p>Once your browser session is linked, manage Adot All's personal notes, transcripts, and memory directly from the CLI.</p></div>
+        <div class="code"><button class="copy" type="button">Copy</button><pre tabindex="0"><code># Upload audio for AI transcription &amp; summary
+adot note upload meeting.m4a --title "Weekly Sync"
+adot note list
+
+# View AI proxy call history &amp; transcripts
+adot call list
+adot call show &lt;conversation_id&gt;
+
+# Long-term memory &amp; task board
+adot memory list
+adot task list</code></pre></div>
+      </div>
+      <div class="pane">
+        <div><h3>Register 9 MCP tools in one line</h3><p>Auto-detects Claude Desktop, Cursor, and Claude Code config paths on macOS, Linux, and Windows.</p></div>
+        <div class="code"><button class="copy" type="button">Copy</button><pre tabindex="0"><code># Auto-register detected MCP clients
+adot mcp install
+
+# Check registration status
+adot mcp status
+
+# Remove registration
+adot mcp uninstall</code></pre></div>
       </div>
     </section>
 
-    <section class="section" id="faq">
-      <div class="container">
-        <div class="section-head">
-          <span class="section-tag">FAQ</span>
-          <h2>Frequently Asked Questions</h2>
-        </div>
-        <div class="faq-list">
-          <details class="faq" open>
-            <summary>Does it work without login?</summary>
-            <p>Yes — chat, web search, and the OpenAI-compatible server work immediately using anonymous sessions.</p>
-          </details>
-          <details class="faq">
-            <summary>Can I share my login session with modu-ai-cli?</summary>
-            <p>Yes. Run <code>modu auth sync</code> to automatically import your <code>adot-all-cli</code> session.</p>
-          </details>
-        </div>
+    <section class="wrap faq" id="faq">
+      <h2>FAQ</h2>
+      <div>
+        <details open><summary>Can I use adot-all-cli without logging in?</summary><p>Yes. Chat, web-search streaming, and the local OpenAI server (:8787) automatically create a guest session with no login required.</p></details>
+        <details><summary>What unlocks when I log in?</summary><p>Synced conversation history, AI voice note upload and transcription (<code>adot note</code>), AI call transcripts (<code>adot call</code>), long-term memory (<code>adot memory</code>), task board (<code>adot task</code>), and all 9 MCP tools.</p></details>
+        <details><summary>How is this different from ModooRouter?</summary><p>Use <code>adot-all-cli</code> when you need Adot All's dedicated features (notes, calls, memory). Use <a href="https://hjun1052.github.io/modoorouter/en/">ModooRouter</a> if you want all 3 Korean AI providers behind one auto-fallback API and web dashboard.</p></details>
+        <details><summary>Is this an official SK Telecom project?</summary><p>No. It is an independent, MIT-licensed open-source project not affiliated with SK Telecom. Use it within the service's terms of use.</p></details>
       </div>
     </section>
   </main>
 
-  <footer class="footer">
-    <div class="container">
-      <div class="eco-grid">
-        <a class="eco-card" href="https://hjun1052.github.io/modoorouter/en/">
-          <span class="suite-ico" style="padding:0;overflow:hidden;border:none;"><img src="../assets/modoo-logo.svg" alt="ModooRouter" style="width:34px;height:34px;" /></span>
-          <div><strong>modu-ai-cli</strong><span>Unified 3-Provider OpenRouter Gateway</span></div>
-        </a>
-        <a class="eco-card" href="https://hjun1052.github.io/eeumcube-cli/en/">
-          <img src="../assets/eeum-icon.png" alt="eeumcube-cli" />
-          <div><strong>eeumcube-cli</strong><span>Daum EumCube · 4-Tier Research · Free TTS</span></div>
-        </a>
-        <a class="eco-card" href="https://github.com/hjun1052/adot-all-cli" target="_blank" rel="noopener">
-          <img src="../assets/adot-logo.svg" alt="adot-all-cli" />
-          <div><strong>adot-all-cli (GitHub)</strong><span>Source · Releases v0.3.0</span></div>
-        </a>
-      </div>
-      <div class="footer-meta">
-        <span>© 2026 adot-all-cli · MIT License · Unofficial open-source project</span>
-        <div class="footer-links">
-          <a href="../" hreflang="ko">한국어 문서</a>
-          <a href="../sitemap.xml">Sitemap</a>
-          <a href="https://github.com/hjun1052/adot-all-cli" target="_blank" rel="noopener">GitHub</a>
-        </div>
-      </div>
+  <footer>
+    <div class="wrap">
+      <p>adot-all-cli is an unofficial MIT-licensed open-source project and is not affiliated with SK Telecom.</p>
+      <ul>
+        <li><a href="https://hjun1052.github.io/modoorouter/en/">ModooRouter</a></li>
+        <li><a href="https://hjun1052.github.io/eeumcube-cli/en/">eeumcube-cli</a></li>
+        <li><a href="https://github.com/hjun1052/adot-all-cli/releases">Releases</a></li>
+        <li><a href="../llms.txt">llms.txt</a></li>
+      </ul>
     </div>
   </footer>
 
   <script>
-    document.addEventListener('click', (e) => {
-      document.querySelectorAll('.suite-switcher[open]').forEach(el => {
-        if (!el.contains(e.target)) el.removeAttribute('open');
+    const T = { copied: 'Copied', copyfail: 'Failed' };
+    document.querySelectorAll('[data-tabs]').forEach(root => {
+      const tabs = [...root.querySelectorAll('.tabs button')];
+      const panes = [...root.querySelectorAll('.pane, [data-pane]')];
+      const pick = n => {
+        tabs.forEach((b, i) => b.setAttribute('aria-pressed', i === n));
+        panes.forEach((p, i) => { p.hidden = i !== n; });
+      };
+      tabs.forEach((b, i) => b.addEventListener('click', () => pick(i)));
+      pick(root.id !== 'use' && /Win/.test(navigator.platform) ? 1 : 0);
+    });
+    document.querySelectorAll('.copy').forEach(b => {
+      const label = b.textContent;
+      b.addEventListener('click', async () => {
+        try { await navigator.clipboard.writeText(b.nextElementSibling.textContent); b.textContent = T.copied; }
+        catch (_) { b.textContent = T.copyfail; }
+        setTimeout(() => { b.textContent = label; }, 1400);
       });
     });
-    document.querySelectorAll('.code-tab').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const key = btn.dataset.code;
-        document.querySelectorAll('.code-tab').forEach(b => b.classList.toggle('active', b === btn));
-        document.querySelectorAll('.code-pane').forEach(p => p.classList.toggle('active', p.dataset.codePane === key));
-      });
-    });
-    function flashCopy(btn, label) {
-      const orig = btn.textContent;
-      btn.textContent = label;
-      setTimeout(() => { btn.textContent = orig; }, 1600);
-    }
-    document.querySelectorAll('[data-copy-target]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const el = document.getElementById(btn.dataset.copyTarget);
-        if (el) navigator.clipboard.writeText(el.textContent.trim()).then(() => flashCopy(btn, 'Copied ✓'));
-      });
-    });
-    const codeCopyBtn = document.getElementById('code-copy-btn');
-    if (codeCopyBtn) {
-      codeCopyBtn.addEventListener('click', () => {
-        const active = document.querySelector('.code-pane.active code');
-        if (active) navigator.clipboard.writeText(active.textContent.trim()).then(() => flashCopy(codeCopyBtn, 'Copied ✓'));
-      });
-    }
   </script>
 </body>
 </html>
