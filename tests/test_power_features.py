@@ -355,6 +355,43 @@ class TestPresetsAndFileMentions(unittest.TestCase):
         self.assertIn("CONVERTED", nout)
         self.assertIn("/tmp/meeting.m4a", nout)
 
+        # Call history CLI + MCP handlers
+        from adot_cli.cli import _handle_call
+
+        fake_client.list_call_history.return_value = {
+            "items": [
+                {
+                    "id": "call-1",
+                    "title": "식당 예약 대리 통화",
+                    "callee_name": "강남 식당",
+                    "callee_phone": "02-1234-5678",
+                    "duration": 75,
+                    "created_at": "2026-12-15T08:00:00Z",
+                }
+            ],
+            "has_more": False,
+        }
+        fake_client.get_conversation.return_value = fake_client.list_call_history.return_value["items"][0]
+        fake_client.list_messages.return_value = [
+            {"role": "assistant", "content": [{"type": "text", "text": "예약 완료했습니다."}]},
+            {"role": "user", "content": [{"type": "text", "text": "7시 2명 예약해줘"}]},
+        ]
+        cbuf = io.StringIO()
+        with mock.patch("sys.stdout", cbuf):
+            self.assertEqual(_handle_call(fake_client, ["list"]), 0)
+            self.assertEqual(_handle_call(fake_client, ["show", "call-1"]), 0)
+        cout = cbuf.getvalue()
+        self.assertIn("식당 예약 대리 통화", cout)
+        self.assertIn("1분 15초", cout)
+        self.assertIn("예약 완료했습니다.", cout)
+
+        r_call = mcp.handle_message(
+            {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "adot_call_history", "arguments": {}}}
+        )
+        assert r_call is not None
+        self.assertFalse(r_call["result"]["isError"])
+        self.assertIn("강남 식당", r_call["result"]["content"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

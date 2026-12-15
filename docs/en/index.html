@@ -58,7 +58,7 @@
         "name": "adot-all-cli",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "0.2.1",
+        "softwareVersion": "0.3.0",
         "programmingLanguage": "Python",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://hjun1052.github.io/adot-all-cli/en/",
@@ -218,7 +218,7 @@ Listening on http://127.0.0.1:8787/v1
               <ul class="workflow-list">
                 <li>Pure JSON-RPC 2.0 stdio transport with zero external runtime dependencies.</li>
                 <li><code class=\"mono\">adot mcp install</code> auto-registers in Claude Desktop, Cursor, Claude Code, Codex, and Antigravity.</li>
-                <li>Exposes 6 tools for live web-backed chat, conversation history, and A.ll Notes search.</li>
+                <li>Exposes 9 tools for live web-backed chat, history, A.ll Notes, Memory, Task Board, and Call History.</li>
               </ul>
             </div>
 
@@ -284,6 +284,8 @@ print(resp.choices[0].message.content)</pre>
               </div>
               <pre id="wf-code-notes" class="pane-body"><span class="tok">$</span> adot auth import-curl --clipboard
 <span class="tok">$</span> adot note search "sprint"
+<span class="tok">$</span> adot note upload meeting.m4a --title "Weekly Sync"
+<span class="tok">$</span> adot memory list &amp;&amp; adot task list &amp;&amp; adot call list
 <span class="tok">$</span> adot -f report.pdf "Summarize key takeaways"</pre>
             </div>
           </div>
@@ -335,13 +337,13 @@ print(resp.choices[0].message.content)</pre>
               </tr>
               <tr data-searchable>
                 <td>MCP Note Tools</td>
-                <td class="mono">adot_note_list, adot_note_search, adot_note_show</td>
+                <td class="mono">adot_note_*, adot_memory_list, adot_task_board, adot_call_history</td>
                 <td>Query and inspect A.ll Notes inside MCP-enabled editors</td>
                 <td>Login required</td>
               </tr>
               <tr data-searchable>
                 <td>Files &amp; Notes</td>
-                <td class="mono">adot -f, adot note, adot download</td>
+                <td class="mono">adot -f, adot note upload, adot memory, adot task, adot call, adot profile</td>
                 <td>Upload PDF/HWP/DOCX/images and download generated assets</td>
                 <td>Login required</td>
               </tr>

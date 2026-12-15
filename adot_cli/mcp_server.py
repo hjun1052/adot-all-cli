@@ -122,6 +122,23 @@ MCP_TOOLS: List[Dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "adot_call_history",
+        "description": "List SKT A.ll AI proxy call history or inspect a specific call conversation. Requires a logged-in session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {
+                    "type": "string",
+                    "description": "Optional specific call conversation_id to fetch detail and messages",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Max number of call records to return when listing (default: 20)",
+                },
+            },
+        },
+    },
 ]
 
 
@@ -266,6 +283,15 @@ class AdotMCPServer:
             if goal_id:
                 return json.dumps(self.client.get_task_goal(goal_id), ensure_ascii=False, indent=2)
             return json.dumps(self.client.get_task_board(), ensure_ascii=False, indent=2)
+
+        if name == "adot_call_history":
+            conv_id = str(args.get("conversation_id") or "").strip()
+            if conv_id:
+                conv = self.client.get_conversation(conv_id)
+                msgs = list(reversed(self.client.list_messages(conv_id)))
+                return json.dumps({"conversation": conv, "messages": msgs}, ensure_ascii=False, indent=2)
+            limit = int(args.get("limit") or 20)
+            return json.dumps(self.client.list_call_history(limit=limit), ensure_ascii=False, indent=2)
 
         raise ValueError(f"Unknown tool: {name}")
 

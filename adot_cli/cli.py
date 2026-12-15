@@ -60,6 +60,7 @@ SUBCOMMANDS = {
     "memory",
     "task",
     "profile",
+    "call",
     "download",
     "serve",
     "service",
@@ -730,6 +731,100 @@ def _handle_profile(client: AdotClient, rest: List[str]) -> int:
     if isinstance(personas, dict) and isinstance(personas.get("personas"), list):
         print(f"  등록 페르소나 수  : {len(personas['personas'])}개")
     return 0
+
+
+def _format_duration(seconds: Any) -> str:
+    try:
+        sec = int(seconds)
+    except (TypeError, ValueError):
+        return ""
+    if sec < 0:
+        return ""
+    mins, rem = divmod(sec, 60)
+    hours, mins = divmod(mins, 60)
+    if hours:
+        return f"{hours}시간 {mins}분 {rem}초"
+    if mins:
+        return f"{mins}분 {rem}초"
+    return f"{rem}초"
+
+
+def _handle_call(client: AdotClient, rest: List[str]) -> int:
+    p = argparse.ArgumentParser(prog="adot call", description="에이닷올 대리 통화 내역 조회 (로그인 필요)")
+    sub = p.add_subparsers(dest="call_cmd")
+
+    p_list = sub.add_parser("list", help="대리 통화 내역 목록 조회")
+    p_list.add_argument("-n", "--limit", type=int, default=20, help="최대 개수 (기본 20)")
+    p_list.add_argument("--json", dest="as_json", action="store_true")
+
+    p_show = sub.add_parser("show", help="특정 대리 통화 상세 및 대화 내역 보기")
+    p_show.add_argument("conv_id", help="통화 대화 ID")
+    p_show.add_argument("--json", dest="as_json", action="store_true")
+
+    if not rest:
+        rest = ["list"]
+    ns = p.parse_args(rest)
+    cmd = ns.call_cmd or "list"
+    as_json = getattr(ns, "as_json", False)
+
+    if cmd == "list":
+        res = client.list_call_history(limit=ns.limit)
+        items = res.get("items") or []
+        if as_json:
+            print(json.dumps(res, ensure_ascii=False, indent=2))
+            return 0
+        if not items:
+            print("대리 통화 내역이 없습니다.")
+            return 0
+        for idx, it in enumerate(items, 1):
+            cid = it.get("id") or "-"
+            title = it.get("title") or "(제목 없음)"
+            peer = " · ".join(
+                x for x in (it.get("callee_name"), it.get("callee_phone")) if x
+            )
+            dur = _format_duration(it.get("duration"))
+            ts = str(it.get("created_at") or it.get("last_message_at") or "")[:19]
+            meta_parts = [x for x in (peer, dur, ts) if x]
+            meta = f"  [{ ' | '.join(meta_parts) }]" if meta_parts else ""
+            print(f"{idx:2d}. {title}{meta}  {_c(str(cid), '2', sys.stdout)}")
+        return 0
+
+    if cmd == "show":
+        conv = client.get_conversation(ns.conv_id)
+        msgs = list(reversed(client.list_messages(ns.conv_id)))
+        if as_json:
+            print(json.dumps({"conversation": conv, "messages": msgs}, ensure_ascii=False, indent=2))
+            return 0
+        if isinstance(conv, dict):
+            title = conv.get("title") or "(제목 없음)"
+            print(_c(str(title), "1;36", sys.stdout))
+            peer = " · ".join(
+                x for x in (conv.get("callee_name"), conv.get("callee_phone")) if x
+            )
+            if peer:
+                print(f"  통화 상대 : {peer}")
+            dur = _format_duration(conv.get("duration"))
+            if dur:
+                print(f"  통화 시간 : {dur}")
+            ts = conv.get("created_at") or conv.get("last_message_at")
+            if ts:
+                print(f"  통화 일시 : {ts}")
+            print()
+        if not msgs:
+            print("(대화 내용이 없습니다)")
+            return 0
+        for m in msgs:
+            role = m.get("role", "?")
+            content = m.get("content") or []
+            texts = [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+            body = "\n".join(t for t in texts if t).strip()
+            if not body:
+                continue
+            label = _c("나", "1;36", sys.stdout) if role == "user" else _c("에이닷올", "1;32", sys.stdout)
+            print(f"[{label}] {body}\n")
+        return 0
+
+    return 1
 
 
 def _handle_note(client: AdotClient, rest: List[str]) -> int:
@@ -1783,7 +1878,8 @@ def _build_parser() -> argparse.ArgumentParser:
             '  adot --save-images ./out "고양이 그려줘" 생성 이미지 자동 저장\n'
             '  cat note.txt | adot "요약해줘"          표준입력 파이프 연동\n'
             "  adot serve --port 8787                OpenAI 호환 로컬 API 서버 실행\n"
-            "  adot list / history / download / note  대화·파일·노트 관리\n"
+            "  adot list / history / download / note  대화·파일·노트(음성 업로드 포함) 관리\n"
+            "  adot memory / task / call / profile    장기기억·태스크·대리통화·프로필 관리\n"
             "  adot auth status                      세션/인증 상태 확인\n"
         ),
     )
@@ -1807,7 +1903,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-context", action="store_true", help="현재 폴더의 .adot.md / ADOT.md 자동 주입 비활성화")
     parser.add_argument("--json", dest="as_json", action="store_true", help="JSON 형식으로 결과 출력")
     parser.add_argument("--base-url", default=BASE_URL, help=argparse.SUPPRESS)
-    parser.add_argument("prompt", nargs="*", help="질문 내용 또는 서브커맨드 (chat, serve, list, history, rename, delete, note, download, auth)")
+    parser.add_argument("prompt", nargs="*", help="질문 내용 또는 서브커맨드 (chat, serve, list, history, rename, delete, note, memory, task, call, profile, download, auth)")
     return parser
 
 
@@ -1934,6 +2030,9 @@ def _main_inner(argv: Optional[List[str]] = None) -> int:
         if sub == "profile":
             client = AdotClient()
             return _handle_profile(client, rest)
+        if sub == "call":
+            client = AdotClient()
+            return _handle_call(client, rest)
         if sub == "download":
             p = argparse.ArgumentParser(prog="adot download", description="드라이브 파일/이미지 다운로드")
             p.add_argument("target", help="drive_file_id 또는 전체 URL")

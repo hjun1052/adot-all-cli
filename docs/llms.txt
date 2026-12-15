@@ -12,8 +12,8 @@
 
 1. **Terminal CLI (`adot`)**: Instant Korean AI chat with live web search via anonymous guest sessions, interactive REPL, stdin pipes (`git diff | adot -p commit`), `@file` glob mentions, `.adot.md` project context, and shell command generator (`adot cmd`).
 2. **Local OpenAI-Compatible Server (`adot serve`)**: Exposes `http://127.0.0.1:8787/v1` with `/v1/chat/completions`, `/v1/responses`, RFC 9112 chunked SSE streaming, `stream_options.include_usage`, Tool Calling (`tools`), JSON Mode (`response_format`), automatic multi-turn session pinning, and built-in `/ui` dashboard. Compatible with Python `openai` SDK, Open WebUI, Cursor, Continue, and Cline.
-3. **Built-in MCP Server (`adot mcp`)**: JSON-RPC 2.0 stdio server exposing 6 tools (`adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show`) with one-command auto-registration (`adot mcp install`) for Claude Desktop, Cursor, Claude Code, Codex CLI, and Antigravity.
-4. **Notes, Files & Coding Loop**: Read/search A.ll Notes (`adot note`), attach PDF/images/HWP files (`adot -f`, login required), and run an experimental test-driven coding loop (`adot code`).
+3. **Built-in MCP Server (`adot mcp`)**: JSON-RPC 2.0 stdio server exposing 9 tools (`adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show`, `adot_memory_list`, `adot_task_board`, `adot_call_history`) with one-command auto-registration (`adot mcp install`) for Claude Desktop, Cursor, Claude Code, Codex CLI, and Antigravity.
+4. **Notes, Memory, Task Board, Call History & Coding Loop**: Read/search/upload audio to A.ll Notes (`adot note upload/status/download-audio`), manage Agentic Memory (`adot memory`), inspect Task Board (`adot task`), view AI proxy call history (`adot call`), view profile/notifications (`adot profile`), attach PDF/images/HWP files (`adot -f`, login required), and run an experimental test-driven coding loop (`adot code`).
 
 ## Quick Install
 

@@ -559,20 +559,38 @@ class AdotClient:
 
     def get_conversation(self, conv_id: str) -> Optional[Dict[str, Any]]:
         self.ensure_session()
-        return self._request_json("GET", f"/api/v1/conversations/{urllib.parse.quote(conv_id)}")
+        return self._request_json("GET", f"/api/v1/conversations/{urllib.parse.quote(conv_id, safe="")}")
 
     def list_conversations(
-        self, agent_id: str = DEFAULT_AGENT_ID, limit: int = 20, after_id: Optional[str] = None
+        self,
+        agent_id: str = DEFAULT_AGENT_ID,
+        limit: int = 20,
+        after_id: Optional[str] = None,
+        channel: Optional[str] = None,
     ) -> Dict[str, Any]:
         self.ensure_session()
         params = {"agent_id": agent_id, "limit": str(limit)}
         if after_id:
             params["after_id"] = after_id
+        if channel:
+            params["channel"] = channel
         qs = urllib.parse.urlencode(params)
         res = self._request_json("GET", f"/api/v1/conversations?{qs}")
         if not isinstance(res, dict):
             return {"items": [], "has_more": False}
         return res
+
+    def list_call_history(
+        self, limit: int = 20, after_id: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """List AI proxy call history (`b2c_call_agent`, `channel=call`)."""
+        self._require_authenticated("대리 통화 내역")
+        return self.list_conversations(
+            agent_id="b2c_call_agent",
+            limit=limit,
+            after_id=after_id,
+            channel="call",
+        )
 
     def list_messages(self, conv_id: str, limit: int = 100) -> List[Dict[str, Any]]:
         self.ensure_session()
@@ -584,7 +602,7 @@ class AdotClient:
                 params["after_id"] = after_id
             qs = urllib.parse.urlencode(params)
             res = self._request_json(
-                "GET", f"/api/v1/conversations/{urllib.parse.quote(conv_id)}/messages?{qs}"
+                "GET", f"/api/v1/conversations/{urllib.parse.quote(conv_id, safe="")}/messages?{qs}"
             )
             if not isinstance(res, dict):
                 break
@@ -598,7 +616,7 @@ class AdotClient:
     def rename_conversation(self, conv_id: str, title: str) -> Any:
         self.ensure_session()
         return self._request_json(
-            "PATCH", f"/api/v1/conversations/{urllib.parse.quote(conv_id)}", body={"title": title}
+            "PATCH", f"/api/v1/conversations/{urllib.parse.quote(conv_id, safe="")}", body={"title": title}
         )
 
     def delete_conversations(
@@ -742,7 +760,7 @@ class AdotClient:
         return res["data"]
 
     def drive_file_url(self, drive_file_id: str) -> str:
-        return f"{self.base_url}/api/v1/drive/files/{urllib.parse.quote(drive_file_id)}"
+        return f"{self.base_url}/api/v1/drive/files/{urllib.parse.quote(drive_file_id, safe="")}"
 
     def download_file(self, file_id_or_url: str, dest_path: Path) -> Path:
         """Download a drive file (by ID or full URL) to dest_path using session cookies."""
@@ -798,12 +816,12 @@ class AdotClient:
 
     def get_note(self, note_id: str) -> Any:
         self._require_authenticated("에이닷올 노트")
-        return self._request_json("GET", f"/api/note/v2/notes/{urllib.parse.quote(note_id)}")
+        return self._request_json("GET", f"/api/note/v2/notes/{urllib.parse.quote(note_id, safe="")}")
 
     def get_note_transcript(self, note_id: str) -> Any:
         self._require_authenticated("에이닷올 노트")
         return self._request_json(
-            "GET", f"/api/note/v1/notes/{urllib.parse.quote(note_id)}/transcripts/all"
+            "GET", f"/api/note/v1/notes/{urllib.parse.quote(note_id, safe="")}/transcripts/all"
         )
 
     def search_notes(self, query: str) -> Any:
@@ -835,7 +853,7 @@ class AdotClient:
 
     def get_note_status(self, note_id: str) -> Any:
         self._require_authenticated("에이닷올 노트")
-        return self._request_json("GET", f"/api/note/v1/notes/{urllib.parse.quote(note_id)}/status")
+        return self._request_json("GET", f"/api/note/v1/notes/{urllib.parse.quote(note_id, safe="")}/status")
 
     def upload_note_audio(
         self,
@@ -865,7 +883,7 @@ class AdotClient:
         if isinstance(signed_res, dict):
             data_obj = signed_res.get("data") if isinstance(signed_res.get("data"), dict) else signed_res
             signed_url = str(data_obj.get("signedUrl") or "")
-        if not signed_url:
+        if not signed_url or not signed_url.startswith(("https://", "http://")):
             raise AdotAPIError(f"오디오 업로드 서명 URL 발급 실패: {signed_res}")
 
         raw_bytes = path.read_bytes()
@@ -899,6 +917,8 @@ class AdotClient:
                     exc.close()
                 except Exception:
                     pass
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise AdotAPIError(f"오디오 업로드 네트워크 오류: {exc}") from exc
 
         try:
             upload_data = json.loads(resp_raw) if resp_raw else {}
@@ -925,7 +945,7 @@ class AdotClient:
         if isinstance(signed_res, dict):
             data_obj = signed_res.get("data") if isinstance(signed_res.get("data"), dict) else signed_res
             signed_url = str(data_obj.get("signedUrl") or "")
-        if not signed_url:
+        if not signed_url or not signed_url.startswith(("https://", "http://")):
             raise AdotAPIError(f"오디오 다운로드 서명 URL 발급 실패: {signed_res}")
         return self.download_file(signed_url, dest_path)
 
@@ -935,7 +955,7 @@ class AdotClient:
 
     def list_memories(self, agent_id: str = DEFAULT_AGENT_ID) -> List[Dict[str, Any]]:
         self._require_authenticated("장기기억(메모리)")
-        aid = urllib.parse.quote(agent_id)
+        aid = urllib.parse.quote(agent_id, safe="")
         res = self._request_json("GET", f"/api/apollo-api/agentic-memory-api/v1/summary/agents/{aid}/user/memories")
         if isinstance(res, dict):
             data = res.get("data")
@@ -947,13 +967,13 @@ class AdotClient:
 
     def delete_memory(self, memory_id: str, agent_id: str = DEFAULT_AGENT_ID) -> Any:
         self._require_authenticated("장기기억(메모리)")
-        aid = urllib.parse.quote(agent_id)
-        mid = urllib.parse.quote(memory_id)
+        aid = urllib.parse.quote(agent_id, safe="")
+        mid = urllib.parse.quote(memory_id, safe="")
         return self._request_json("DELETE", f"/api/apollo-api/agentic-memory-api/v1/agents/{aid}/user/memories/{mid}")
 
     def delete_memories(self, memory_ids: List[str], agent_id: str = DEFAULT_AGENT_ID) -> Any:
         self._require_authenticated("장기기억(메모리)")
-        aid = urllib.parse.quote(agent_id)
+        aid = urllib.parse.quote(agent_id, safe="")
         return self._request_json(
             "POST",
             f"/api/apollo-api/agentic-memory-api/v1/agents/{aid}/user/memories/bulk-delete",
@@ -962,7 +982,7 @@ class AdotClient:
 
     def delete_all_memories(self, agent_id: str = DEFAULT_AGENT_ID) -> Any:
         self._require_authenticated("장기기억(메모리)")
-        aid = urllib.parse.quote(agent_id)
+        aid = urllib.parse.quote(agent_id, safe="")
         return self._request_json("DELETE", f"/api/apollo-api/agentic-memory-api/v1/agents/{aid}/user/memories")
 
     def get_user_settings(self) -> Dict[str, Any]:
@@ -991,14 +1011,14 @@ class AdotClient:
 
     def get_task_board_section(self, status: str, cursor: Optional[str] = None) -> Dict[str, Any]:
         self._require_authenticated("태스크 보드")
-        st = urllib.parse.quote(status)
-        qs = f"?cursor={urllib.parse.quote(cursor)}" if cursor else ""
+        st = urllib.parse.quote(status, safe="")
+        qs = f"?cursor={urllib.parse.quote(cursor, safe="")}" if cursor else ""
         res = self._request_json("GET", f"/api/task-board/board/{st}{qs}")
         return res if isinstance(res, dict) else {}
 
     def get_task_goal(self, goal_id: str) -> Dict[str, Any]:
         self._require_authenticated("태스크 보드")
-        gid = urllib.parse.quote(goal_id)
+        gid = urllib.parse.quote(goal_id, safe="")
         res = self._request_json("GET", f"/api/task-board/board/goals/{gid}")
         return res if isinstance(res, dict) else {}
 
@@ -1038,7 +1058,7 @@ class AdotClient:
         agent_id: str = DEFAULT_AGENT_ID,
     ) -> bool:
         qs = urllib.parse.urlencode({"agent_id": agent_id}) if agent_id else ""
-        path = f"/api/v1/events/{urllib.parse.quote(dialog_id)}/cancel"
+        path = f"/api/v1/events/{urllib.parse.quote(dialog_id, safe="")}/cancel"
         if qs:
             path = f"{path}?{qs}"
         meta: Dict[str, Any] = {}
@@ -1209,9 +1229,9 @@ class AdotClient:
         qs = urllib.parse.urlencode({"agent_id": agent_id}) if agent_id else ""
         post_path = f"/api/v1/events?{qs}" if qs else "/api/v1/events"
         resume_path = (
-            f"/api/v1/events/{urllib.parse.quote(dialog_id)}/stream?{qs}"
+            f"/api/v1/events/{urllib.parse.quote(dialog_id, safe="")}/stream?{qs}"
             if qs
-            else f"/api/v1/events/{urllib.parse.quote(dialog_id)}/stream"
+            else f"/api/v1/events/{urllib.parse.quote(dialog_id, safe="")}/stream"
         )
 
         msg_content: List[Dict[str, Any]] = []

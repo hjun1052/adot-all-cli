@@ -59,12 +59,12 @@
         "alternateName": ["에이닷올 CLI", "에이닷 CLI", "adot cli"],
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "macOS, Linux, Windows",
-        "softwareVersion": "0.2.1",
+        "softwareVersion": "0.3.0",
         "programmingLanguage": "Python",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://hjun1052.github.io/adot-all-cli/",
         "codeRepository": "https://github.com/hjun1052/adot-all-cli",
-        "downloadUrl": "https://github.com/hjun1052/adot-all-cli/releases/tag/v0.2.1",
+        "downloadUrl": "https://github.com/hjun1052/adot-all-cli/releases/tag/v0.3.0",
         "description": "외부 의존성 없이 Python 3.9+ 표준 라이브러리만으로 에이닷올(all.adot.ai)을 터미널 CLI, 로컬 OpenAI 호환 서버, MCP 서버로 연결하는 비공식 학습 프로젝트.",
         "offers": {
           "@type": "Offer",
@@ -90,7 +90,7 @@
           {
             "@type": "HowToStep",
             "name": "Claude Desktop이나 Cursor에 MCP 등록",
-            "text": "adot mcp install 명령을 실행하면 설치된 AI 앱을 감지해 6개의 MCP 툴을 자동 등록합니다."
+            "text": "adot mcp install 명령을 실행하면 설치된 AI 앱을 감지해 9개의 MCP 툴을 자동 등록합니다."
           }
         ]
       },
@@ -341,7 +341,8 @@ print(resp.choices[0].message.content)</pre>
 
 <span class="com"># 회의록 검색 및 녹취록 조회</span>
 <span class="tok">$</span> adot note search "스프린트"
-<span class="tok">$</span> adot note transcript &lt;note_id&gt;
+<span class="tok">$</span> adot note upload meeting.m4a --title "주간 회의"
+<span class="tok">$</span> adot memory list &amp;&amp; adot task list &amp;&amp; adot call list
 
 <span class="com"># 문서 첨부 요약 (pdf, docx, hwp, png)</span>
 <span class="tok">$</span> adot -f report.pdf "핵심 결론 3줄로 정리해줘"</pre>
@@ -395,13 +396,13 @@ print(resp.choices[0].message.content)</pre>
               </tr>
               <tr data-searchable>
                 <td>MCP 노트 툴</td>
-                <td class="mono">adot_note_list, adot_note_search, adot_note_show</td>
+                <td class="mono">adot_note_*, adot_memory_list, adot_task_board, adot_call_history</td>
                 <td>에이닷올 회의록 목록, 키워드 검색, 본문 조회를 에이전트 컨텍스트로 연결</td>
                 <td>로그인 필요</td>
               </tr>
               <tr data-searchable>
                 <td>파일 및 노트 CLI</td>
-                <td class="mono">adot -f, adot note, adot download</td>
+                <td class="mono">adot -f, adot note upload, adot memory, adot task, adot call, adot profile</td>
                 <td>PDF, HWP, DOCX, 이미지 업로드 및 생성 이미지/드라이브 파일 다운로드</td>
                 <td>로그인 필요</td>
               </tr>
@@ -503,7 +504,7 @@ print(resp.choices[0].message.content)</pre>
           <p class="section-desc">설치 후 <code class=\"mono\">adot</code>으로 대화를 시작하거나 <code class=\"mono\">adot serve</code>로 로컬 OpenAI 호환 서버를 띄워 볼 수 있습니다.</p>
           <div class="hero-actions">
             <button type="button" class="key key--primary" data-copy-target="closing-cmd" data-copied="복사됨">설치 스크립트 복사</button>
-            <a class="key" href="https://github.com/hjun1052/adot-all-cli/releases/tag/v0.2.1" rel="noopener noreferrer">v0.2.1 릴리스 노트</a>
+            <a class="key" href="https://github.com/hjun1052/adot-all-cli/releases/tag/v0.3.0" rel="noopener noreferrer">v0.3.0 릴리스 노트</a>
           </div>
         </div>
 

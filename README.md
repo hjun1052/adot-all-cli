@@ -95,7 +95,7 @@ adot mcp status                     # 클라이언트별 등록 상태 확인
 adot mcp uninstall                  # 등록 해제
 ```
 
-등록 시 `adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show` 6개 툴이 활성화됩니다. (수동 설정이 필요하면 아래 JSON 사용):
+등록 시 `adot_chat`, `adot_list_conversations`, `adot_get_history`, `adot_note_list`, `adot_note_search`, `adot_note_show`, `adot_memory_list`, `adot_task_board`, `adot_call_history` 9개 툴이 활성화됩니다. (수동 설정이 필요하면 아래 JSON 사용):
 
 ```json
 {
@@ -206,13 +206,26 @@ adot -f report.pdf "핵심 내용 3줄로 요약해줘"
 adot --save-images ./images "귀여운 고양이 일러스트 그려줘"
 adot download <drive_file_id> -o ./output.png
 
-# 에이닷올 노트 조회 및 검색 (로그인 필요, --json 지원)
+# 에이닷올 노트 조회·검색·음성 업로드 (로그인 필요, --json 지원)
 adot note list [--page 0 --size 10]
 adot note show <note_id>
 adot note transcript <note_id>
 adot note search "회의"
+adot note upload meeting.m4a --title "주간 회의"   # 오디오 업로드 -> AI 요약 노트 생성
+adot note status <note_id>                        # 변환/요약 처리 상태 확인
+adot note download-audio <note_id> -o out.m4a     # 원본 오디오 다운로드
 adot note folders
 adot note quota
+
+# 장기기억(메모리) · 태스크 보드 · 대리 통화 내역 · 프로필 (로그인 필요)
+adot memory list                                  # 저장된 장기기억 목록
+adot memory on | off | status                     # 에피소딕 메모리 토글/상태
+adot memory delete <memory_id>                    # 특정 메모리 삭제 (clear: 전체 삭제)
+adot task list                                    # 맡긴 일(태스크 보드) 조회
+adot task show <goal_id>                          # 특정 목표 상세 조회
+adot call list                                    # AI 대리 통화 내역 목록
+adot call show <conversation_id>                  # 대리 통화 상세 및 대화 내역
+adot profile [--mark-read]                        # 프로필·설정·미읽음 알림 조회/읽음 처리
 ```
 
 ---
@@ -224,8 +237,9 @@ adot note quota
 | 텍스트 채팅 / 스트리밍 / 실시간 웹 검색 | O | O |
 | OpenAI 호환 서버 (`adot serve`) / MCP (`adot mcp`) | O | O |
 | 파일·이미지 첨부 (`-f`, OpenAI 파일 파트) | X | O |
-| 에이닷올 노트 (`adot note`) | X | O |
-| 서버 대화 목록 동기화 / 개인화 메모리 | X | O |
+| 에이닷올 노트 조회·음성 업로드 (`adot note`) | X | O |
+| 장기기억·태스크·대리통화·프로필 (`memory`, `task`, `call`, `profile`) | X | O |
+| 서버 대화 목록 동기화 | X | O |
 
 로그인 계정 연동 (macOS · Linux · Windows CMD `Copy as cURL` 모두 지원):
 ```bash
@@ -243,7 +257,7 @@ adot auth logout                   # 쿠키 초기화
 ### 지원 엔드포인트
 - `GET /ui` — 내장 로컬 웹 대시보드 (세션 상태, 실시간 요청 로그, 테스트 채팅)
 - `GET /health` (`HEAD /health`) — 헬스체크
-- `GET /v1/models` — 모델 목록 (`adot-all`, `b2c_core_agent`, `b2c_call_agent`)
+- `GET /v1/models` — 모델 목록 (`adot-all`, `b2c_core_agent`, `b2c_call_agent`, `b2c_front_call_agent`, `b2c_front_sms_agent`)
 - `POST /v1/chat/completions` — 일반/스트리밍, `stream_options.include_usage`, **Tool Calling (`tools` / `tool_choice`)**, **JSON Mode (`response_format`)**, 파일/이미지 첨부(`image_url`, `file`, `attachments`), 자동 멀티턴 세션 이어가기
 - `POST /v1/responses` — OpenAI Responses API (일반/스트리밍, `previous_response_id`)
 

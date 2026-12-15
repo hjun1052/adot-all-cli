@@ -90,6 +90,7 @@ class TestOpenAICompatServer(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(self._url("/v1/models"))
         self.assertEqual(ctx.exception.code, 401)
+        ctx.exception.close()
 
     def test_models_list(self) -> None:
         req = urllib.request.Request(
