@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 770 235" width="770" height="235">
+  <defs>
+    <!-- Icon silhouette with counter-clockwise 4-point star cutout -->
+    <clipPath id="icon-clip" clipPathUnits="userSpaceOnUse">
+      <path fill-rule="evenodd" clip-rule="evenodd" d="
+        M 102.5 43
+        C 138 43 183 96 183 158
+        C 183 180 172 192.5 155 192.5
+        C 143 192.5 134 185.5 129.5 178
+        C 124.5 186 115 192.5 102.5 192.5
+        C 90 192.5 80.5 186 75.5 178
+        C 71 185.5 62 192.5 50 192.5
+        C 33 192.5 22 180 22 158
+        C 22 96 67 43 102.5 43
+        Z
+        M 102.5 74
+        C 98.5 100 86.5 111.5 59 116
+        C 86.5 120.5 98.5 132 102.5 158
+        C 106.5 132 118.5 120.5 146 116
+        C 118.5 111.5 106.5 100 102.5 74
+        Z
+      "/>
+    </clipPath>
+
+    <!-- Base vertical gradient -->
+    <linearGradient id="bg-base" x1="0.45" y1="0" x2="0.55" y2="1">
+      <stop offset="0%" stop-color="#fe2042"/>
+      <stop offset="45%" stop-color="#e83f78"/>
+      <stop offset="78%" stop-color="#7c85e8"/>
+      <stop offset="100%" stop-color="#2798ff"/>
+    </linearGradient>
+
+    <!-- Multi-layered radial gradients for smooth mesh appearance -->
+    <radialGradient id="g-top-crimson" cx="102" cy="64" r="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fe1e3d" stop-opacity="1"/>
+      <stop offset="65%" stop-color="#fc1830" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#fc1830" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-upper-left-red" cx="68" cy="96" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff0810" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#f51226" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#f51226" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-mid-left-magenta" cx="46" cy="136" r="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e348a8" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#c94b98" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#c94b98" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-bot-left-lavender" cx="38" cy="176" r="54" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a87cff" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#9e74f6" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#9e74f6" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-bot-mid-blue" cx="98" cy="186" r="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2798ff" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#4594f5" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#4594f5" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-bot-right-cyan" cx="160" cy="182" r="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#24c5d4" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#4ec3b4" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#4ec3b4" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-mid-right-orange" cx="158" cy="108" r="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff9400" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#fd6808" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#fd6808" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-lower-right-lime" cx="164" cy="144" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d8cf2a" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#8cc468" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#8cc468" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-top-left-sheen" cx="62" cy="60" r="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffadb2" stop-opacity="0.6"/>
+      <stop offset="100%" stop-color="#ffadb2" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="g-top-right-sheen" cx="142" cy="60" r="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff667c" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#ff667c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Colorful Symbol Icon -->
+  <g clip-path="url(#icon-clip)">
+    <rect x="18" y="40" width="170" height="156" fill="url(#bg-base)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-top-crimson)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-mid-left-magenta)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-upper-left-red)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-bot-left-lavender)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-bot-mid-blue)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-mid-right-orange)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-lower-right-lime)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-bot-right-cyan)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-top-left-sheen)"/>
+    <rect x="18" y="40" width="170" height="156" fill="url(#g-top-right-sheen)"/>
+  </g>
+
+  <!-- Wordmark: 이음큐브 (Dark Mode - White) -->
+  <g fill="#FFFFFF">
+    <!-- 이: ㅇ -->
+    <path fill-rule="evenodd" d="
+      M 257 58
+      C 281 58 295 80 295 119.5
+      C 295 159 281 181 257 181
+      C 233 181 219 159 219 119.5
+      C 219 80 233 58 257 58 Z
+      M 257 79
+      C 245 79 240 94 240 119.5
+      C 240 145 245 160 257 160
+      C 269 160 274 145 274 119.5
+      C 274 94 269 79 257 79 Z
+    "/>
+    <!-- 이: ㅣ -->
+    <rect x="311" y="57" width="21" height="129"/>
+
+    <!-- 음: ㅇ -->
+    <path fill-rule="evenodd" d="
+      M 409.5 55
+      C 444 55 465 64 465 80.5
+      C 465 97 444 106 409.5 106
+      C 375 106 354 97 354 80.5
+      C 354 64 375 55 409.5 55 Z
+      M 409.5 72
+      C 387 72 376 75 376 81
+      C 376 87 387 90 409.5 90
+      C 432 90 443 87 443 81
+      C 443 75 432 72 409.5 72 Z
+    "/>
+    <!-- 음: ㅡ -->
+    <rect x="347" y="113" width="124" height="17"/>
+    <!-- 음: ㅁ -->
+    <path fill-rule="evenodd" d="
+      M 355 139 H 463 V 167 L 442 185 H 355 Z
+      M 376 157 V 169 H 442 V 157 Z
+    "/>
+
+    <!-- 큐: ㅋ -->
+    <path d="
+      M 488 57 H 572 L 592 76 V 129 H 570 V 114 H 488 V 95 H 570 V 75 H 488 Z
+    "/>
+    <!-- 큐: ㅠ -->
+    <path d="
+      M 480 136 H 604 V 156 H 580 V 189 H 555 V 156 H 531 V 189 H 507 V 156 H 480 Z
+    "/>
+
+    <!-- 브: ㅂ -->
+    <path fill-rule="evenodd" d="
+      M 615 57 H 637 V 83 H 703 V 57 H 725 V 124 L 706 142 H 615 Z
+      M 637 102 V 124 H 703 V 102 Z
+    "/>
+    <!-- 브: ㅡ -->
+    <rect x="608" y="163" width="124" height="22"/>
+  </g>
+</svg>
